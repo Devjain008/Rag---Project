@@ -1,0 +1,30 @@
+# Node
+node_modules/
+npm-debug.log*
+
+# Environment — NEVER commit real keys
+.env
+server/.env
+
+# Generated outputs
+server/benchmark_results.json
+server/sample_document_16_pages.pdf
+
+# Python leftovers (old FastAPI backend — removed)
+__pycache__/
+*.pyc
+*.pyo
+env/
+venv/
+.venv/
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Editor
+.vscode/
+.idea/
+
+# Uploads (runtime only)
+server/uploads/

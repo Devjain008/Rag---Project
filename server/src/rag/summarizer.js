@@ -15,12 +15,21 @@ dotenv.config();
 
 export class DocumentSummarizer {
   constructor({
-    apiKey = process.env.GEMINI_API_KEY || 'AIzaSyCqO_dDOHvuU115zswwREMg1qrvtYiwYTM',
-    modelName = process.env.GEMINI_MODEL || 'gemini-2.5-flash'
+    apiKey = process.env.GEMINI_API_KEY || '',
+    modelName = process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite'
   } = {}) {
-    const genAI = new GoogleGenerativeAI(apiKey);
-    this.llm = genAI.getGenerativeModel({
-      model: modelName,
+    this.apiKey = apiKey;
+    this.modelName = modelName;
+  }
+
+  getLLM() {
+    const key = process.env.GEMINI_API_KEY || this.apiKey;
+    if (!key) {
+      throw new Error("Missing Gemini API Key. Please provide a key from https://aistudio.google.com/app/apikey.");
+    }
+    const genAI = new GoogleGenerativeAI(key);
+    return genAI.getGenerativeModel({
+      model: this.modelName,
       generationConfig: {
         temperature: 0.2,
         maxOutputTokens: 2048
@@ -38,7 +47,8 @@ export class DocumentSummarizer {
     const startTime = Date.now();
     const prompt = buildSummaryPrompt(fullText, title);
 
-    const result = await this.llm.generateContent(prompt);
+    const llm = this.getLLM();
+    const result = await llm.generateContent(prompt);
     const response = await result.response;
     const summaryText = response.text();
 

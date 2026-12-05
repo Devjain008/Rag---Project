@@ -1,349 +1,769 @@
 import express from 'express';
 import multer from 'multer';
+import crypto from 'crypto';
+import fs from 'fs';
+import path from 'path';
+import { fileURLToPath } from 'url';
+import { z } from 'zod';
+import { GoogleGenerativeAI } from '@google/generative-ai';
 import { PDFLoader, WebLoader, TextLoader } from '../loaders/index.js';
 import { RecursiveCharacterTextSplitter } from '../splitters/index.js';
 import { GeminiEmbeddings } from '../embeddings/index.js';
+import { vectorStore } from '../vectorstore/index.js';
 import { RAGStateGraph, DocumentSummarizer } from '../rag/index.js';
 import { DocumentModel } from '../models/Document.js';
 import { ChatHistoryModel } from '../models/ChatHistory.js';
+import { FeedbackModel } from '../models/Feedback.js';
+import { AppError, asyncHandler } from '../middleware/errorHandler.js';
+import { env } from '../config/env.js';
+import { dbState } from '../db/connection.js';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const EVAL_RESULTS_PATH = path.resolve(__dirname, '../../eval/results.json');
 
 const router = express.Router();
-const upload = multer({ storage: multer.memoryStorage() });
 
-// Initialize RAG services
-const textSplitter = new RecursiveCharacterTextSplitter({ chunkSize: 500, chunkOverlap: 50 });
-const embeddings = new GeminiEmbeddings();
-const ragGraph = new RAGStateGraph();
-const summarizer = new DocumentSummarizer();
+const ALLOWED_MIME_BY_EXT = {
+  '.pdf': ['application/pdf'],
+  '.txt': ['text/plain'],
+  '.md': ['text/markdown', 'text/x-markdown', 'text/plain', 'application/octet-stream']
+};
 
-/**
- * 1. Upload & Ingest File (PDF or Plain Text)
- * Uses: PDFLoader / TextLoader -> RecursiveCharacterTextSplitter -> GeminiEmbeddings -> Vector Storage
- */
-router.post('/upload/file', upload.single('file'), async (req, res) => {
+const upload = multer({
+  storage: multer.memoryStorage(),
+  limits: {
+    fileSize: env.MAX_FILE_SIZE_MB * 1024 * 1024,
+    files: env.MAX_FILES_PER_BATCH
+  },
+  fileFilter: (_req, file, cb) => {
+    const ext = path.extname(file.originalname || '').toLowerCase();
+    const allowedMimes = ALLOWED_MIME_BY_EXT[ext];
+    const mime = (file.mimetype || '').toLowerCase();
+    if (!allowedMimes || !allowedMimes.includes(mime)) {
+      return cb(
+        new AppError(
+          `Unsupported file type "${file.originalname}". Allowed: .pdf, .txt, .md`,
+          415,
+          'UNSUPPORTED_MEDIA_TYPE'
+        )
+      );
+    }
+    cb(null, true);
+  }
+});
+
+// Shared RAG singletons
+export const embeddings = new GeminiEmbeddings({ batchSize: env.EMBED_BATCH_SIZE });
+export const ragGraph = new RAGStateGraph();
+export const summarizer = new DocumentSummarizer();
+
+const ingestUrlSchema = z.object({
+  content: z.string().min(1, 'Content or URL is required').max(500000),
+  source_type: z.enum(['url', 'text']).optional(),
+  title: z.string().max(200).optional(),
+  chunkSize: z.coerce.number().int().min(100).max(4000).default(500),
+  overlap: z.coerce.number().int().min(0).max(1000).default(50)
+});
+
+const querySchema = z.object({
+  question: z.string().trim().min(1, 'Question is required').max(2000),
+  mode: z.enum(['semantic', 'keyword', 'hybrid']).default('hybrid'),
+  fusionMethod: z.enum(['rrf', 'weighted']).default('rrf'),
+  alpha: z.coerce.number().min(0).max(1).default(0.5),
+  topK: z.coerce.number().int().min(1).max(20).optional(),
+  top_k: z.coerce.number().int().min(1).max(20).optional(),
+  rerank: z.boolean().default(false),
+  documentIds: z.array(z.string()).optional(),
+  document_id: z.string().nullable().optional(),
+  session_id: z.string().default('default'),
+  stream: z.boolean().default(false),
+  runJudge: z.boolean().default(true)
+});
+
+const compareSchema = z.object({
+  question: z.string().trim().min(1, 'Question is required').max(2000),
+  topK: z.coerce.number().int().min(1).max(20).default(4),
+  alpha: z.coerce.number().min(0).max(1).default(0.5),
+  fusionMethod: z.enum(['rrf', 'weighted']).default('rrf'),
+  rerank: z.boolean().default(false),
+  documentIds: z.array(z.string()).optional()
+});
+
+const feedbackSchema = z.object({
+  sessionId: z.string().default('default'),
+  messageId: z.string().min(1),
+  question: z.string().optional().default(''),
+  rating: z.enum(['up', 'down']),
+  comment: z.string().max(1000).optional().default(''),
+  mode: z.string().optional().default('hybrid')
+});
+
+function sha256(input) {
+  return crypto.createHash('sha256').update(input).digest('hex');
+}
+
+function requireGeminiKey() {
+  const key = (process.env.GEMINI_API_KEY || '').trim();
+  if (!key) {
+    throw new AppError('Add your Gemini API key', 401, 'MISSING_API_KEY');
+  }
+  embeddings.setApiKey(key);
+  return key;
+}
+
+async function cleanupTempFile(file) {
+  if (file?.path) {
+    try {
+      await fs.promises.unlink(file.path);
+    } catch {
+      // Ignore cleanup errors
+    }
+  }
+}
+
+async function processSingleUploadedFile(file, { chunkSize = 500, overlap = 50 } = {}) {
+  const started = Date.now();
   try {
-    if (!req.file) {
-      return res.status(400).json({ error: 'No file uploaded' });
+    if (!file || !file.buffer || file.buffer.length === 0) {
+      throw new AppError('Uploaded file is empty', 400, 'EMPTY_FILE');
     }
 
-    const filename = req.file.originalname;
+    const filename = file.originalname;
     const isPdf = filename.toLowerCase().endsWith('.pdf');
+    const contentHash = sha256(file.buffer);
+
+    const existing = await DocumentModel.findOne({ contentHash });
+    if (existing) {
+      return {
+        status: 'duplicate',
+        document: existing,
+        ms: Date.now() - started
+      };
+    }
+
+    let pages = [];
     let text = '';
-    let pageCount = 1;
+    let numPages = 1;
 
     if (isPdf) {
-      const parsed = await PDFLoader.load(req.file.buffer, { filename });
+      const parsed = await PDFLoader.load(file.buffer, { filename });
       text = parsed.text;
-      pageCount = parsed.numPages || 1;
+      pages = parsed.pages;
+      numPages = parsed.numPages || 1;
     } else {
-      const parsed = TextLoader.load(req.file.buffer, { filename });
+      const parsed = TextLoader.load(file.buffer, { filename });
       text = parsed.text;
+      pages = [{ pageNumber: 1, text }];
     }
 
     if (!text || !text.trim()) {
-      return res.status(400).json({ error: 'Could not extract text from the file' });
+      throw new AppError(
+        'No readable text found in file (scanned or image-only PDFs are not supported)',
+        422,
+        'EMPTY_CONTENT'
+      );
     }
 
-    const documentId = 'doc_' + Date.now();
+    const splitter = new RecursiveCharacterTextSplitter({ chunkSize, chunkOverlap: overlap });
+    const documentId = `doc_${crypto.randomUUID().slice(0, 10)}`;
 
-    // Split text into overlapping chunks
-    const rawChunks = textSplitter.splitText(text, {
+    const rawChunks = splitter.splitPages(pages, {
       source: filename,
       filename,
+      documentId,
       isPdf,
-      pageCount
+      numPages
     });
 
-    // Generate semantic vector embeddings for all chunks
-    const chunkTexts = rawChunks.map(c => c.content);
-    const chunkVectors = await embeddings.embedDocuments(chunkTexts);
+    const embedStart = Date.now();
+    const chunkVectors = await embeddings.embedDocuments(rawChunks.map(c => c.content));
+    const embeddingTimeMs = Date.now() - embedStart;
 
     const chunks = rawChunks.map((c, i) => ({
       chunkId: c.chunkId,
       chunkIndex: c.chunkIndex,
+      page: c.page,
       content: c.content,
       charCount: c.charCount,
       embedding: chunkVectors[i],
       metadata: c.metadata
     }));
 
-    // Store in Document Model
-    await DocumentModel.create({
+    const totalIngestTimeMs = Date.now() - started;
+    const metrics = {
+      pages: numPages,
+      chunksCreated: chunks.length,
+      embeddingTimeMs,
+      totalIngestTimeMs
+    };
+
+    const docRecord = await DocumentModel.create({
       documentId,
       filename,
       documentType: isPdf ? 'pdf' : 'text',
+      contentHash,
+      numPages,
       charCount: text.length,
       numChunks: chunks.length,
+      ingestionMetrics: metrics,
       chunks
     });
 
-    const chunksOverview = chunks.slice(0, 10).map((c, i) => ({
-      chunk_id: c.chunkId,
-      index: i,
-      preview: c.content.slice(0, 100) + '...',
-      char_count: c.charCount,
-      word_count: c.content.split(/\s+/).length,
-      key_idea: c.content.slice(0, 60)
-    }));
+    vectorStore.indexDocument(docRecord);
 
-    res.json({
-      document_id: documentId,
-      filename,
-      document_type: isPdf ? 'pdf' : 'text',
-      num_chunks: chunks.length,
-      processing_time_ms: 120,
-      file_size_kb: Number((req.file.size / 1024).toFixed(2)),
-      chunks_overview: chunksOverview,
-      message: 'Document chunked, embedded, and stored in RAG Vector Store'
-    });
-  } catch (error) {
-    console.error('[API /upload/file error]:', error);
-    res.status(500).json({ error: error.message });
+    return {
+      status: 'indexed',
+      document: docRecord,
+      metrics,
+      ms: totalIngestTimeMs
+    };
+  } finally {
+    await cleanupTempFile(file);
   }
+}
+
+const handleSingleFileIngest = asyncHandler(async (req, res) => {
+  requireGeminiKey();
+  if (!req.file) {
+    throw new AppError('No file uploaded (field name must be "file")', 400, 'NO_FILE');
+  }
+
+  const chunkSize = Number(req.body?.chunkSize || 500);
+  const overlap = Number(req.body?.overlap || 50);
+  if (overlap >= chunkSize) {
+    throw new AppError('chunkOverlap must be less than chunkSize', 400, 'INVALID_SPLITTER_PARAMS');
+  }
+
+  const outcome = await processSingleUploadedFile(req.file, { chunkSize, overlap });
+  if (outcome.status === 'duplicate') {
+    throw new AppError(
+      `Duplicate document detected: "${outcome.document.filename}" has identical content`,
+      409,
+      'DUPLICATE_DOCUMENT',
+      { existingDocumentId: outcome.document.documentId }
+    );
+  }
+
+  const doc = outcome.document;
+  res.status(200).json({
+    ok: true,
+    data: {
+      document_id: doc.documentId,
+      filename: doc.filename,
+      document_type: doc.documentType,
+      num_pages: doc.numPages,
+      num_chunks: doc.numChunks,
+      chunks: doc.numChunks,
+      file_size_kb: Number((req.file.size / 1024).toFixed(2)),
+      metrics: outcome.metrics,
+      chunks_overview: (doc.chunks || []).slice(0, 8).map(c => ({
+        chunk_id: c.chunkId,
+        index: c.chunkIndex,
+        page: c.page,
+        preview: c.content.slice(0, 100) + '...',
+        char_count: c.charCount
+      }))
+    }
+  });
 });
 
-/**
- * 2. Upload Web URL or Raw Text
- * Uses: WebLoader / TextLoader -> RecursiveCharacterTextSplitter -> GeminiEmbeddings -> Vector Storage
- */
-router.post('/upload/text', async (req, res) => {
-  try {
-    const { content, source_type, title } = req.body;
-    if (!content) {
-      return res.status(400).json({ error: 'No content or URL provided' });
+const handleMultiFileIngest = asyncHandler(async (req, res) => {
+  requireGeminiKey();
+  const files = req.files;
+  if (!Array.isArray(files) || files.length === 0) {
+    throw new AppError('No files uploaded (field name must be "files")', 400, 'NO_FILES');
+  }
+
+  const chunkSize = Number(req.body?.chunkSize || 500);
+  const overlap = Number(req.body?.overlap || 50);
+  if (overlap >= chunkSize) {
+    throw new AppError('chunkOverlap must be less than chunkSize', 400, 'INVALID_SPLITTER_PARAMS');
+  }
+
+  const results = [];
+  let indexed = 0;
+  let duplicate = 0;
+  let failed = 0;
+
+  for (const file of files) {
+    const fileStart = Date.now();
+    try {
+      const outcome = await processSingleUploadedFile(file, { chunkSize, overlap });
+      if (outcome.status === 'duplicate') {
+        duplicate++;
+        results.push({
+          fileName: file.originalname,
+          status: 'duplicate',
+          documentId: outcome.document.documentId,
+          pages: outcome.document.numPages,
+          chunks: outcome.document.numChunks,
+          ms: outcome.ms
+        });
+      } else {
+        indexed++;
+        results.push({
+          fileName: file.originalname,
+          status: 'indexed',
+          documentId: outcome.document.documentId,
+          pages: outcome.document.numPages,
+          chunks: outcome.document.numChunks,
+          ms: outcome.ms
+        });
+      }
+    } catch (err) {
+      failed++;
+      results.push({
+        fileName: file.originalname,
+        status: 'failed',
+        pages: 0,
+        chunks: 0,
+        ms: Date.now() - fileStart,
+        error: err.message
+      });
     }
+  }
 
-    let text = content;
-    let filename = title || 'Direct Text Input';
-    let docType = 'text';
-    let url = null;
-
-    if (source_type === 'url' || content.startsWith('http://') || content.startsWith('https://')) {
-      const parsed = await WebLoader.load(content);
-      text = parsed.text;
-      filename = parsed.title;
-      docType = 'url';
-      url = content;
+  res.status(200).json({
+    ok: true,
+    data: {
+      results,
+      summary: {
+        total: files.length,
+        indexed,
+        duplicate,
+        failed
+      }
     }
+  });
+});
 
-    const documentId = 'doc_' + Date.now();
+const handleUrlOrTextIngest = asyncHandler(async (req, res) => {
+  requireGeminiKey();
+  const ingestStart = Date.now();
+  const parsedBody = ingestUrlSchema.parse(req.body);
+  if (parsedBody.overlap >= parsedBody.chunkSize) {
+    throw new AppError('overlap must be less than chunkSize', 400, 'INVALID_SPLITTER_PARAMS');
+  }
 
-    const rawChunks = textSplitter.splitText(text, {
-      source: filename,
-      url,
-      docType
-    });
+  const isUrl =
+    parsedBody.source_type === 'url' ||
+    parsedBody.content.startsWith('http://') ||
+    parsedBody.content.startsWith('https://');
 
-    const chunkTexts = rawChunks.map(c => c.content);
-    const chunkVectors = await embeddings.embedDocuments(chunkTexts);
+  let text = parsedBody.content;
+  let filename = parsedBody.title || 'Direct Text Input';
+  let docType = 'text';
+  let url = null;
+  let pages = [{ pageNumber: 1, text }];
 
-    const chunks = rawChunks.map((c, i) => ({
-      chunkId: c.chunkId,
-      chunkIndex: c.chunkIndex,
-      content: c.content,
-      charCount: c.charCount,
-      embedding: chunkVectors[i],
-      metadata: c.metadata
-    }));
+  if (isUrl) {
+    const scraped = await WebLoader.load(parsedBody.content);
+    text = scraped.text;
+    filename = parsedBody.title || scraped.title;
+    docType = 'url';
+    url = scraped.url;
+    pages = scraped.pages;
+  }
 
-    await DocumentModel.create({
-      documentId,
-      filename,
-      documentType: docType,
-      sourceUrl: url,
-      charCount: text.length,
-      numChunks: chunks.length,
-      chunks
-    });
+  const contentHash = sha256(text);
+  const existing = await DocumentModel.findOne({ contentHash });
+  if (existing) {
+    throw new AppError(
+      `Duplicate content detected: matches "${existing.filename}"`,
+      409,
+      'DUPLICATE_DOCUMENT',
+      { existingDocumentId: existing.documentId }
+    );
+  }
 
-    res.json({
+  const splitter = new RecursiveCharacterTextSplitter({
+    chunkSize: parsedBody.chunkSize,
+    chunkOverlap: parsedBody.overlap
+  });
+  const documentId = `doc_${crypto.randomUUID().slice(0, 10)}`;
+
+  const rawChunks = splitter.splitPages(pages, {
+    source: filename,
+    filename,
+    documentId,
+    url,
+    docType
+  });
+
+  const embedStart = Date.now();
+  const chunkVectors = await embeddings.embedDocuments(rawChunks.map(c => c.content));
+  const embeddingTimeMs = Date.now() - embedStart;
+
+  const chunks = rawChunks.map((c, i) => ({
+    chunkId: c.chunkId,
+    chunkIndex: c.chunkIndex,
+    page: c.page,
+    content: c.content,
+    charCount: c.charCount,
+    embedding: chunkVectors[i],
+    metadata: c.metadata
+  }));
+
+  const totalIngestTimeMs = Date.now() - ingestStart;
+  const metrics = {
+    pages: 1,
+    chunksCreated: chunks.length,
+    embeddingTimeMs,
+    totalIngestTimeMs
+  };
+
+  const docRecord = await DocumentModel.create({
+    documentId,
+    filename,
+    documentType: docType,
+    sourceUrl: url,
+    contentHash,
+    numPages: 1,
+    charCount: text.length,
+    numChunks: chunks.length,
+    ingestionMetrics: metrics,
+    chunks
+  });
+
+  vectorStore.indexDocument(docRecord);
+
+  res.status(201).json({
+    ok: true,
+    data: {
       document_id: documentId,
       filename,
       document_type: docType,
+      num_pages: 1,
       num_chunks: chunks.length,
-      processing_time_ms: 210,
-      chunks_overview: chunks.slice(0, 10).map((c, i) => ({
-        chunk_id: c.chunkId,
-        index: i,
-        preview: c.content.slice(0, 100) + '...',
-        char_count: c.charCount,
-        word_count: c.content.split(/\s+/).length,
-        key_idea: c.content.slice(0, 60)
-      })),
-      message: 'Web content parsed, chunked, and embedded in Vector Store'
-    });
-  } catch (error) {
-    console.error('[API /upload/text error]:', error);
-    res.status(500).json({ error: error.message });
-  }
+      chunks: chunks.length,
+      metrics
+    }
+  });
 });
 
-/**
- * 3. RAG Query Endpoint
- * Executes: LangGraph-style RAG State Graph (RETRIEVE -> GRADE -> GENERATE -> GUARDRAIL)
- */
-router.post('/query', async (req, res) => {
-  try {
-    const { question, document_id, top_k = 4, session_id = 'default' } = req.body;
+// Upload & Ingest routes
+router.post('/ingest/file', upload.single('file'), handleSingleFileIngest);
+router.post('/upload/file', upload.single('file'), handleSingleFileIngest);
+router.post('/ingest/files', upload.array('files', env.MAX_FILES_PER_BATCH), handleMultiFileIngest);
+router.post('/ingest/url', handleUrlOrTextIngest);
+router.post('/upload/text', handleUrlOrTextIngest);
 
-    if (!question || !question.trim()) {
-      return res.status(400).json({ error: 'Question is required' });
-    }
+// Query endpoint (JSON or SSE stream)
+router.post('/query', asyncHandler(async (req, res) => {
+  requireGeminiKey();
+  const params = querySchema.parse(req.body);
+  const topK = params.topK ?? params.top_k ?? 4;
+  const documentIds =
+    params.documentIds && params.documentIds.length > 0
+      ? params.documentIds
+      : params.document_id
+        ? [params.document_id]
+        : null;
 
-    // Run LangGraph RAG pipeline
-    const result = await ragGraph.execute({
-      question,
-      topK: Number(top_k),
-      documentId: document_id || null
-    });
+  if (params.stream) {
+    res.setHeader('Content-Type', 'text/event-stream');
+    res.setHeader('Cache-Control', 'no-cache');
+    res.setHeader('Connection', 'keep-alive');
+    res.flushHeaders?.();
 
-    const avgRelevance = result.retrievedChunks.length > 0
-      ? (result.retrievedChunks.reduce((acc, c) => acc + c.relevanceScore, 0) / result.retrievedChunks.length) * 100
-      : 0;
+    const sendEvent = (event, data) => {
+      res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+    };
 
-    // Record in Chat History
-    await ChatHistoryModel.findOneAndUpdate(
-      { sessionId: session_id },
-      {
-        $push: {
-          messages: [
-            { role: 'user', content: question },
-            {
-              role: 'assistant',
-              content: result.answer,
-              sources: result.retrievedChunks.map(c => ({
-                source: c.source,
-                relevanceScore: c.relevanceScore,
-                chunkIndex: c.chunkIndex,
-                preview: c.content.slice(0, 100)
-              })),
-              confidenceScore: avgRelevance
-            }
-          ]
+    try {
+      const result = await ragGraph.execute({
+        question: params.question,
+        mode: params.mode,
+        fusionMethod: params.fusionMethod,
+        alpha: params.alpha,
+        topK,
+        rerank: params.rerank,
+        documentIds,
+        runJudge: params.runJudge,
+        onToken: token => sendEvent('token', { token })
+      });
+
+      const messageId = `msg_${crypto.randomUUID().slice(0, 10)}`;
+      await ChatHistoryModel.findOneAndUpdate(
+        { sessionId: params.session_id },
+        {
+          $push: {
+            messages: [
+              { messageId: `usr_${crypto.randomUUID().slice(0, 8)}`, role: 'user', content: params.question },
+              {
+                messageId,
+                role: 'assistant',
+                content: result.answer,
+                sources: result.retrievedChunks,
+                metrics: result.metrics,
+                executionLog: result.executionLog
+              }
+            ]
+          }
         }
-      }
-    );
+      );
 
-    res.json({
+      sendEvent('done', {
+        messageId,
+        question: result.question,
+        answer: result.answer,
+        is_found: result.isFound,
+        refused: result.refused,
+        retrieved_chunks: result.retrievedChunks,
+        execution_log: result.executionLog,
+        metrics: result.metrics
+      });
+      res.end();
+    } catch (streamErr) {
+      sendEvent('error', { ok: false, error: { code: streamErr.code || 'STREAM_ERROR', message: streamErr.message } });
+      res.end();
+    }
+    return;
+  }
+
+  const result = await ragGraph.execute({
+    question: params.question,
+    mode: params.mode,
+    fusionMethod: params.fusionMethod,
+    alpha: params.alpha,
+    topK,
+    rerank: params.rerank,
+    documentIds,
+    runJudge: params.runJudge
+  });
+
+  const messageId = `msg_${crypto.randomUUID().slice(0, 10)}`;
+  await ChatHistoryModel.findOneAndUpdate(
+    { sessionId: params.session_id },
+    {
+      $push: {
+        messages: [
+          { messageId: `usr_${crypto.randomUUID().slice(0, 8)}`, role: 'user', content: params.question },
+          {
+            messageId,
+            role: 'assistant',
+            content: result.answer,
+            sources: result.retrievedChunks,
+            metrics: result.metrics,
+            executionLog: result.executionLog
+          }
+        ]
+      }
+    }
+  );
+
+  res.json({
+    ok: true,
+    data: {
+      messageId,
       question: result.question,
       answer: result.answer,
       is_found: result.isFound,
-      retrieved_chunks: result.retrievedChunks.map(c => ({
-        chunk_id: c.chunkId,
-        content: c.content,
-        source: c.source,
-        relevance_score: c.relevanceScore,
-        confidence: c.confidence,
-        chunk_index: c.chunkIndex
-      })),
+      refused: result.refused,
+      retrieved_chunks: result.retrievedChunks,
       execution_log: result.executionLog,
-      avg_relevance_score: Number(avgRelevance.toFixed(2)),
+      metrics: result.metrics,
       latency_ms: result.latencyMs,
       model_used: result.modelUsed,
       embedding_model_used: result.embeddingModelUsed
-    });
-  } catch (error) {
-    console.error('[API /query error]:', error);
-    res.status(500).json({ error: error.message });
-  }
-});
-
-/**
- * 4. Executive Summarization Endpoint
- * Uses: DocumentSummarizer pipeline
- */
-router.post('/summarize/:documentId', async (req, res) => {
-  try {
-    const { documentId } = req.params;
-    const doc = await DocumentModel.findOne({ documentId });
-    if (!doc) {
-      return res.status(404).json({ error: 'Document not found' });
     }
+  });
+}));
 
-    const fullText = (doc.chunks || []).map(c => c.content).join('\n\n');
-    const summaryResult = await summarizer.summarize(fullText, doc.filename);
+// Compare all 3 modes
+router.post('/compare', asyncHandler(async (req, res) => {
+  requireGeminiKey();
+  const params = compareSchema.parse(req.body);
+  const modes = ['semantic', 'keyword', 'hybrid'];
 
-    res.json({
+  const results = await Promise.all(
+    modes.map(mode =>
+      ragGraph.execute({
+        question: params.question,
+        mode,
+        fusionMethod: params.fusionMethod,
+        alpha: params.alpha,
+        topK: params.topK,
+        rerank: params.rerank,
+        documentIds: params.documentIds || null,
+        runJudge: false
+      })
+    )
+  );
+
+  res.json({
+    ok: true,
+    data: {
+      question: params.question,
+      comparisons: {
+        semantic: results[0],
+        keyword: results[1],
+        hybrid: results[2]
+      }
+    }
+  });
+}));
+
+// Summarize document
+router.post('/summarize/:documentId', asyncHandler(async (req, res) => {
+  requireGeminiKey();
+  const { documentId } = req.params;
+  const doc = await DocumentModel.findOne({ documentId });
+  if (!doc) {
+    throw new AppError('Document not found', 404, 'DOCUMENT_NOT_FOUND');
+  }
+  const fullText = (doc.chunks || []).map(c => c.content).join('\n\n');
+  const summaryResult = await summarizer.summarize(fullText, doc.filename);
+  res.json({
+    ok: true,
+    data: {
       document_id: documentId,
       filename: doc.filename,
       summary: summaryResult.summary,
       word_count: summaryResult.wordCount,
       chunk_count: doc.numChunks || 0,
       latency_ms: summaryResult.latencyMs
-    });
-  } catch (error) {
-    console.error('[API /summarize error]:', error);
-    res.status(500).json({ error: error.message });
-  }
-});
+    }
+  });
+}));
 
-/**
- * 5. Get All Ingested Documents
- */
-router.get('/documents', async (req, res) => {
-  try {
-    const docs = await DocumentModel.find({});
-    res.json({
+// Documents list & delete
+router.get('/documents', asyncHandler(async (_req, res) => {
+  const docs = await DocumentModel.find({});
+  res.json({
+    ok: true,
+    data: {
       documents: docs.map(d => ({
         document_id: d.documentId,
         filename: d.filename,
         document_type: d.documentType,
+        num_pages: d.numPages || 1,
         chunk_count: d.numChunks,
-        uploaded_at: d.createdAt?.toISOString() || new Date().toISOString()
+        ingestion_metrics: d.ingestionMetrics || null,
+        uploaded_at: d.createdAt ? new Date(d.createdAt).toISOString() : new Date().toISOString()
       })),
       total_count: docs.length
-    });
-  } catch (error) {
-    res.status(500).json({ error: error.message });
-  }
-});
+    }
+  });
+}));
 
-/**
- * 6. Delete Document
- */
-router.delete('/documents/:documentId', async (req, res) => {
-  try {
-    const { documentId } = req.params;
-    await DocumentModel.deleteOne({ documentId });
-    res.json({ success: true, message: `Document ${documentId} deleted` });
-  } catch (error) {
-    res.status(500).json({ error: error.message });
+router.delete('/documents/:documentId', asyncHandler(async (req, res) => {
+  const { documentId } = req.params;
+  const result = await DocumentModel.deleteOne({ documentId });
+  if (result.deletedCount === 0) {
+    throw new AppError(`Document ${documentId} not found`, 404, 'DOCUMENT_NOT_FOUND');
   }
-});
-
-/**
- * 7. Get Chat History
- */
-router.get('/chat-history/:sessionId?', async (req, res) => {
-  try {
-    const sessionId = req.params.sessionId || 'default';
-    const history = await ChatHistoryModel.findOne({ sessionId });
-    res.json(history ? history.messages : []);
-  } catch (error) {
-    res.status(500).json({ error: error.message });
-  }
-});
-
-/**
- * 8. Health Check
- */
-router.get('/health', async (req, res) => {
-  const count = await DocumentModel.countDocuments();
+  const removedIndexEntries = vectorStore.removeDocument(documentId);
   res.json({
-    status: 'healthy',
-    backend: 'Node.js + Express (MERN Stack RAG)',
-    architecture: {
-      framework: 'LangChain & LangGraph-inspired RAG Architecture',
-      loaders: ['PDFLoader', 'WebLoader', 'TextLoader'],
-      splitter: 'RecursiveCharacterTextSplitter (chunkSize: 500, overlap: 50)',
-      embeddings: 'GeminiEmbeddings (gemini-embedding-001, 768-dim)',
-      vectorStore: 'VectorStore (Cosine Similarity + Lexical Boost)',
-      graphPipeline: ['RETRIEVE', 'GRADE_DOCUMENTS', 'GENERATE', 'GUARDRAIL'],
-      llm: 'gemini-2.5-flash'
-    },
-    documents_count: count,
-    timestamp: new Date().toISOString()
+    ok: true,
+    data: {
+      document_id: documentId,
+      removed_index_entries: removedIndexEntries
+    }
+  });
+}));
+
+// Chat history & feedback
+router.get('/chat-history/:sessionId?', asyncHandler(async (req, res) => {
+  const sessionId = req.params.sessionId || 'default';
+  const history = await ChatHistoryModel.findOne({ sessionId });
+  res.json({ ok: true, data: history ? history.messages : [] });
+}));
+
+router.delete('/chat-history/:sessionId?', asyncHandler(async (req, res) => {
+  const sessionId = req.params.sessionId || 'default';
+  await ChatHistoryModel.clearSession(sessionId);
+  res.json({ ok: true, data: { cleared: true, sessionId } });
+}));
+
+router.post('/feedback', asyncHandler(async (req, res) => {
+  const parsed = feedbackSchema.parse(req.body);
+  const saved = await FeedbackModel.create({
+    feedbackId: `fb_${crypto.randomUUID().slice(0, 10)}`,
+    ...parsed
+  });
+  res.status(201).json({ ok: true, data: { feedback: saved } });
+}));
+
+// Eval results
+router.get('/eval/results', asyncHandler(async (_req, res) => {
+  if (!fs.existsSync(EVAL_RESULTS_PATH)) {
+    return res.json({ ok: true, data: { available: false, results: null } });
+  }
+  const raw = fs.readFileSync(EVAL_RESULTS_PATH, 'utf-8');
+  res.json({ ok: true, data: { available: true, results: JSON.parse(raw) } });
+}));
+
+// API key config & live test
+router.post('/config/key', asyncHandler(async (req, res) => {
+  const { apiKey } = req.body || {};
+  if (!apiKey || typeof apiKey !== 'string' || !apiKey.trim()) {
+    throw new AppError('API key is required', 400, 'INVALID_KEY');
+  }
+  const cleanKey = apiKey.trim();
+  process.env.GEMINI_API_KEY = cleanKey;
+  embeddings.setApiKey(cleanKey);
+
+  try {
+    const envPath = path.resolve(__dirname, '../../.env');
+    fs.writeFileSync(
+      envPath,
+      `GEMINI_API_KEY=${cleanKey}\nGEMINI_MODEL=${env.GEMINI_MODEL}\nPORT=${env.PORT}\n`
+    );
+  } catch {
+    // Ignore read-only filesystem
+  }
+
+  res.json({
+    ok: true,
+    data: {
+      configured: true,
+      preview: `${cleanKey.slice(0, 6)}...${cleanKey.slice(-4)}`
+    }
+  });
+}));
+
+router.get('/config/key', (_req, res) => {
+  const key = (process.env.GEMINI_API_KEY || '').trim();
+  res.json({
+    ok: true,
+    data: {
+      configured: Boolean(key),
+      preview: key ? `${key.slice(0, 6)}...${key.slice(-4)}` : null
+    }
   });
 });
+
+router.post('/config/test', asyncHandler(async (req, res) => {
+  const key = (req.body?.apiKey || process.env.GEMINI_API_KEY || '').trim();
+  if (!key) {
+    throw new AppError('Add your Gemini API key', 401, 'MISSING_API_KEY');
+  }
+  const genAI = new GoogleGenerativeAI(key);
+  const model = genAI.getGenerativeModel({ model: env.GEMINI_MODEL });
+  const start = Date.now();
+  await model.generateContent('Reply with OK');
+  res.json({ ok: true, data: { valid: true, model: env.GEMINI_MODEL, latencyMs: Date.now() - start } });
+}));
+
+// Health
+router.get('/health', asyncHandler(async (_req, res) => {
+  const count = await DocumentModel.countDocuments();
+  res.json({
+    ok: true,
+    data: {
+      status: 'healthy',
+      backend: 'Node.js + Express (MERN Stack RAG)',
+      database: dbState.mode,
+      indexedChunks: vectorStore.chunks.size,
+      documentsCount: count,
+      llm: env.GEMINI_MODEL,
+      embeddingModel: env.GEMINI_EMBED_MODEL,
+      maxFileSizeMb: env.MAX_FILE_SIZE_MB,
+      maxFilesPerBatch: env.MAX_FILES_PER_BATCH,
+      timestamp: new Date().toISOString()
+    }
+  });
+}));
 
 export default router;

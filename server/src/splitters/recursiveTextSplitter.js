@@ -1,42 +1,24 @@
-/**
- * ============================================================================
- * RAG Text Splitter: Recursive Character Text Splitter
- * ============================================================================
- * Concepts (LangChain standard):
- * - Chunking: Splits large documents into manageable pieces so that retrieval
- *   can find specific, targeted answers without exceeding LLM context windows.
- * - Hierarchy of Separators: Tries splitting by paragraphs ("\n\n"), then lines ("\n"),
- *   then sentences (". "), words (" "), and characters ("") to keep semantic units together.
- * - Chunk Overlap: Retains a sliding window of characters from the previous chunk
- *   so boundary context isn't lost during retrieval.
- * ============================================================================
- */
+import crypto from 'crypto';
+
 export class RecursiveCharacterTextSplitter {
-  /**
-   * @param {Object} options
-   * @param {number} [options.chunkSize=500] - Target character length per chunk
-   * @param {number} [options.chunkOverlap=50] - Number of characters to overlap between adjacent chunks
-   * @param {string[]} [options.separators] - Priority list of delimiter strings
-   */
   constructor({
     chunkSize = 500,
     chunkOverlap = 50,
     separators = ['\n\n', '\n', '. ', ' ', '']
   } = {}) {
+    if (chunkSize < 50 || chunkSize > 8000) {
+      throw new Error('chunkSize must be between 50 and 8000');
+    }
+    if (chunkOverlap < 0 || chunkOverlap >= chunkSize) {
+      throw new Error('chunkOverlap must be >= 0 and less than chunkSize');
+    }
     this.chunkSize = chunkSize;
     this.chunkOverlap = chunkOverlap;
     this.separators = separators;
   }
 
-  /**
-   * Split a document text string into an array of chunk objects with metadata
-   * @param {string} text - Full raw document text
-   * @param {Object} baseMetadata - Metadata to attach to each chunk
-   * @returns {Array<{ chunkId: string, chunkIndex: number, content: string, charCount: number, metadata: Object }>}
-   */
-  splitText(text, baseMetadata = {}) {
+  _splitSingleText(text) {
     if (!text || !text.trim()) return [];
-
     let pieces = [text.trim()];
 
     for (const separator of this.separators) {
@@ -52,7 +34,12 @@ export class RecursiveCharacterTextSplitter {
               current = candidate;
             } else {
               if (current.trim()) nextPieces.push(current.trim());
-              current = item;
+              if (item.length > this.chunkSize && separator === '') {
+                nextPieces.push(item);
+                current = '';
+              } else {
+                current = item;
+              }
             }
           }
           if (current.trim()) nextPieces.push(current.trim());
@@ -63,12 +50,14 @@ export class RecursiveCharacterTextSplitter {
       pieces = nextPieces;
     }
 
-    // Apply chunk overlap and assign chunk IDs & indexes
+    return pieces.filter(Boolean);
+  }
+
+  splitText(text, baseMetadata = {}) {
+    const pieces = this._splitSingleText(text);
     const chunks = [];
     for (let i = 0; i < pieces.length; i++) {
       let content = pieces[i];
-
-      // Prepend overlap from previous chunk if configured
       if (this.chunkOverlap > 0 && i > 0) {
         const prev = pieces[i - 1];
         const overlapSlice = prev.slice(-this.chunkOverlap);
@@ -76,12 +65,14 @@ export class RecursiveCharacterTextSplitter {
       }
 
       chunks.push({
-        chunkId: `chunk_${i}_${Date.now()}`,
+        chunkId: `chk_${crypto.randomUUID().slice(0, 12)}`,
         chunkIndex: i,
+        page: baseMetadata.page || 1,
         content: content.trim(),
-        charCount: content.length,
+        charCount: content.trim().length,
         metadata: {
           ...baseMetadata,
+          page: baseMetadata.page || 1,
           chunkIndex: i,
           totalChunks: pieces.length,
           chunkSize: this.chunkSize,
@@ -89,7 +80,48 @@ export class RecursiveCharacterTextSplitter {
         }
       });
     }
-
     return chunks;
+  }
+
+  /**
+   * Split an array of { pageNumber, text } preserving exact page metadata per chunk.
+   */
+  splitPages(pages, baseMetadata = {}) {
+    if (!Array.isArray(pages) || pages.length === 0) return [];
+    const allChunks = [];
+    let globalIndex = 0;
+
+    for (const pageObj of pages) {
+      const pageNum = pageObj.pageNumber || 1;
+      const pieces = this._splitSingleText(pageObj.text);
+
+      for (let i = 0; i < pieces.length; i++) {
+        let content = pieces[i];
+        if (this.chunkOverlap > 0 && i > 0) {
+          const prev = pieces[i - 1];
+          content = prev.slice(-this.chunkOverlap) + ' ' + content;
+        }
+        const trimmed = content.trim();
+        allChunks.push({
+          chunkId: `chk_${crypto.randomUUID().slice(0, 12)}`,
+          chunkIndex: globalIndex++,
+          page: pageNum,
+          content: trimmed,
+          charCount: trimmed.length,
+          metadata: {
+            ...baseMetadata,
+            page: pageNum,
+            chunkIndex: globalIndex - 1,
+            chunkSize: this.chunkSize,
+            chunkOverlap: this.chunkOverlap
+          }
+        });
+      }
+    }
+
+    for (const chunk of allChunks) {
+      chunk.metadata.totalChunks = allChunks.length;
+    }
+    return allChunks;
   }
 }

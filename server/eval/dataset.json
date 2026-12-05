@@ -1,0 +1,186 @@
+[
+  {
+    "id": "q1",
+    "question": "In what year and at which conference did Artificial Intelligence begin as an academic discipline?",
+    "expectedFile": "sample_handbook.pdf",
+    "expectedPage": 1,
+    "expectedKeywords": ["1956", "dartmouth"],
+    "outOfScope": false
+  },
+  {
+    "id": "q2",
+    "question": "Who proposed the Turing Test in 1950?",
+    "expectedFile": "sample_handbook.pdf",
+    "expectedPage": 1,
+    "expectedKeywords": ["alan turing", "1950"],
+    "outOfScope": false
+  },
+  {
+    "id": "q3",
+    "question": "Which clustering and dimensionality reduction algorithms are used in Unsupervised Learning?",
+    "expectedFile": "sample_handbook.pdf",
+    "expectedPage": 2,
+    "expectedKeywords": ["k-means", "dbscan", "pca", "umap"],
+    "outOfScope": false
+  },
+  {
+    "id": "q4",
+    "question": "What does the Universal Approximation Theorem state about feedforward neural networks?",
+    "expectedFile": "sample_handbook.pdf",
+    "expectedPage": 3,
+    "expectedKeywords": ["hidden layer", "continuous function"],
+    "outOfScope": false
+  },
+  {
+    "id": "q5",
+    "question": "Who developed ResNet and what mechanism did it introduce in 2015?",
+    "expectedFile": "sample_handbook.pdf",
+    "expectedPage": 4,
+    "expectedKeywords": ["kaiming he", "skip connections", "2015"],
+    "outOfScope": false
+  },
+  {
+    "id": "q6",
+    "question": "What paper introduced the Transformer architecture in 2017?",
+    "expectedFile": "sample_handbook.pdf",
+    "expectedPage": 5,
+    "expectedKeywords": ["attention is all you need", "vaswani", "2017"],
+    "outOfScope": false
+  },
+  {
+    "id": "q7",
+    "question": "What is the time and memory complexity of self-attention with respect to sequence length N?",
+    "expectedFile": "sample_handbook.pdf",
+    "expectedPage": 5,
+    "expectedKeywords": ["o(n^2)"],
+    "outOfScope": false
+  },
+  {
+    "id": "q8",
+    "question": "What alignment methods are used after pretraining LLMs?",
+    "expectedFile": "sample_handbook.pdf",
+    "expectedPage": 6,
+    "expectedKeywords": ["rlhf", "dpo", "instruction tuning"],
+    "outOfScope": false
+  },
+  {
+    "id": "q9",
+    "question": "What are the two phases of a Retrieval-Augmented Generation pipeline?",
+    "expectedFile": "sample_handbook.pdf",
+    "expectedPage": 7,
+    "expectedKeywords": ["offline indexing", "online query"],
+    "outOfScope": false
+  },
+  {
+    "id": "q10",
+    "question": "What hierarchy of separators does RecursiveCharacterTextSplitter use?",
+    "expectedFile": "sample_handbook.pdf",
+    "expectedPage": 8,
+    "expectedKeywords": ["double newline", "single newline", "period", "space"],
+    "outOfScope": false
+  },
+  {
+    "id": "q11",
+    "question": "How many dimensions does Google gemini-embedding-001 produce?",
+    "expectedFile": "sample_handbook.pdf",
+    "expectedPage": 9,
+    "expectedKeywords": ["768"],
+    "outOfScope": false
+  },
+  {
+    "id": "q12",
+    "question": "What is the difference between Cosine Similarity and Dot Product?",
+    "expectedFile": "sample_handbook.pdf",
+    "expectedPage": 9,
+    "expectedKeywords": ["angle", "scale-invariant", "magnitude"],
+    "outOfScope": false
+  },
+  {
+    "id": "q13",
+    "question": "What search latency complexity does an HNSW graph achieve in vector databases?",
+    "expectedFile": "sample_handbook.pdf",
+    "expectedPage": 10,
+    "expectedKeywords": ["hnsw", "o(log n)"],
+    "outOfScope": false
+  },
+  {
+    "id": "q14",
+    "question": "What does IVF-PQ stand for and what does it do?",
+    "expectedFile": "sample_handbook.pdf",
+    "expectedPage": 10,
+    "expectedKeywords": ["inverted file", "product quantization", "compresses"],
+    "outOfScope": false
+  },
+  {
+    "id": "q15",
+    "question": "How can indirect prompt injection attacks in retrieved chunks be mitigated?",
+    "expectedFile": "sample_handbook.pdf",
+    "expectedPage": 11,
+    "expectedKeywords": ["document_data", "untrusted data"],
+    "outOfScope": false
+  },
+  {
+    "id": "q16",
+    "question": "What parameters does Okapi BM25 use and what is the RRF constant k?",
+    "expectedFile": "sample_handbook.pdf",
+    "expectedPage": 12,
+    "expectedKeywords": ["k1=1.5", "b=0.75", "k=60"],
+    "outOfScope": false
+  },
+  {
+    "id": "q17",
+    "question": "How does Maximal Marginal Relevance (MMR) improve re-ranked chunks?",
+    "expectedFile": "sample_handbook.pdf",
+    "expectedPage": 13,
+    "expectedKeywords": ["diversity", "redundancy", "lambda"],
+    "outOfScope": false
+  },
+  {
+    "id": "q18",
+    "question": "Which metrics evaluate Retrieval Accuracy vs Generation Quality in RAG?",
+    "expectedFile": "sample_handbook.pdf",
+    "expectedPage": 14,
+    "expectedKeywords": ["hit@k", "mrr", "ndcg", "faithfulness"],
+    "outOfScope": false
+  },
+  {
+    "id": "q19",
+    "question": "What should a RAG guardrail do when retrieved chunks fail the minimum relevance threshold?",
+    "expectedFile": "sample_handbook.pdf",
+    "expectedPage": 15,
+    "expectedKeywords": ["refusal"],
+    "outOfScope": false
+  },
+  {
+    "id": "q20",
+    "question": "What are the LangGraph nodes used in Agentic RAG and who developed GraphRAG?",
+    "expectedFile": "sample_handbook.pdf",
+    "expectedPage": 16,
+    "expectedKeywords": ["retrieve", "grade_documents", "generate", "guardrail", "microsoft"],
+    "outOfScope": false
+  },
+  {
+    "id": "q21",
+    "question": "What is the capital city of Australia?",
+    "expectedFile": null,
+    "expectedPage": null,
+    "expectedKeywords": [],
+    "outOfScope": true
+  },
+  {
+    "id": "q22",
+    "question": "Who won the 2011 ICC Cricket World Cup?",
+    "expectedFile": null,
+    "expectedPage": null,
+    "expectedKeywords": [],
+    "outOfScope": true
+  },
+  {
+    "id": "q23",
+    "question": "What is the boiling point of liquid nitrogen in Kelvin?",
+    "expectedFile": null,
+    "expectedPage": null,
+    "expectedKeywords": [],
+    "outOfScope": true
+  }
+]

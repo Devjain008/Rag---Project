@@ -1,0 +1,86 @@
+:root {
+  /* Typography */
+  --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+
+  --text-xs: 12px;
+  --text-sm: 14px;
+  --text-base: 14px;
+  --text-md: 16px;
+  --text-lg: 20px;
+  --text-xl: 28px;
+
+  /* 4/8px spacing scale */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-8: 32px;
+
+  /* Radii */
+  --radius-sm: 6px;
+  --radius-md: 8px;
+
+  /* Motion */
+  --transition-fast: 140ms ease;
+
+  /* Single accent */
+  --accent: #2f81f7;
+  --accent-hover: #4493f8;
+  --accent-subtle: rgba(47, 129, 247, 0.12);
+  --focus-ring: 0 0 0 2px rgba(47, 129, 247, 0.45);
+}
+
+:root,
+[data-theme="dark"] {
+  color-scheme: dark;
+  --bg-app: #0f1012;
+  --bg-surface: #17181b;
+  --bg-elevated: #1f2024;
+  --bg-hover: #26282d;
+  --border-subtle: #2a2c32;
+  --border-strong: #3a3d45;
+  --text-primary: #e6e6e6;
+  --text-secondary: #9a9ca3;
+  --text-on-accent: #ffffff;
+  --status-ok: #3fb950;
+  --status-ok-bg: rgba(63, 185, 80, 0.12);
+  --status-warn: #d29922;
+  --status-warn-bg: rgba(210, 153, 34, 0.12);
+  --status-err: #f85149;
+  --status-err-bg: rgba(248, 81, 73, 0.12);
+  --shadow-popover: 0 8px 24px rgba(0, 0, 0, 0.45);
+}
+
+[data-theme="light"] {
+  color-scheme: light;
+  --bg-app: #f7f8fa;
+  --bg-surface: #ffffff;
+  --bg-elevated: #f1f2f5;
+  --bg-hover: #e8eaef;
+  --border-subtle: #e2e4e9;
+  --border-strong: #c8ccd4;
+  --text-primary: #18191c;
+  --text-secondary: #5c5f66;
+  --text-on-accent: #ffffff;
+  --accent: #1f6feb;
+  --accent-hover: #1a5fd0;
+  --accent-subtle: rgba(31, 111, 235, 0.1);
+  --focus-ring: 0 0 0 2px rgba(31, 111, 235, 0.35);
+  --status-ok: #1a7f37;
+  --status-ok-bg: rgba(26, 127, 55, 0.1);
+  --status-warn: #9a6700;
+  --status-warn-bg: rgba(154, 103, 0, 0.1);
+  --status-err: #cf222e;
+  --status-err-bg: rgba(207, 34, 46, 0.1);
+  --shadow-popover: 0 8px 24px rgba(15, 16, 18, 0.12);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+  }
+}

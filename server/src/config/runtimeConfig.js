@@ -14,7 +14,12 @@ const DEFAULT_SETTINGS = {
   multiQuery: false,
   chunkSize: 500,
   overlap: 50,
-  faithfulnessThreshold: 0.7
+  faithfulnessThreshold: 0.7,
+  semanticThreshold: 0.35,
+  keywordBm25Threshold: 0.1,
+  hybridMinSemantic: 0.25,
+  hybridMinBm25: 0.1,
+  hybridMinFused: 0.008
 };
 
 let currentSettings = { ...DEFAULT_SETTINGS };

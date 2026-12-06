@@ -1,47 +1,47 @@
 {
-  "generatedAt": "2026-12-06T06:49:26.410Z",
+  "generatedAt": "2026-12-06T07:21:27.219Z",
   "cacheBenchmark": {
     "totalQueries": 50,
     "uniqueQueries": 10,
     "cacheHits": 40,
     "withoutCache": {
-      "p50Ms": 0.45,
-      "p95Ms": 0.85,
-      "throughputQps": 1768.5
+      "p50Ms": 0.34,
+      "p95Ms": 1.14,
+      "throughputQps": 1495.8
     },
     "withCache": {
       "p50Ms": 0.01,
-      "p95Ms": 0.54,
-      "throughputQps": 7173.7
+      "p95Ms": 0.27,
+      "throughputQps": 13553.1
     }
   },
   "scalingBenchmark": [
     {
       "vectorCount": 1000,
-      "dim": 16,
+      "dim": 768,
       "k": 10,
-      "hnswBuildMs": 253.5,
-      "bruteForceAvgMs": 0.748,
-      "hnswAvgMs": 0.906,
-      "hnswRecallAt10": 0.93
+      "hnswBuildMs": 1837.5,
+      "bruteForceAvgMs": 5.236,
+      "hnswAvgMs": 3.24,
+      "hnswRecallAt10": 0.48
     },
     {
       "vectorCount": 10000,
-      "dim": 16,
+      "dim": 768,
       "k": 10,
-      "hnswBuildMs": 3244.6,
-      "bruteForceAvgMs": 10.621,
-      "hnswAvgMs": 1.377,
-      "hnswRecallAt10": 0.83
+      "hnswBuildMs": 21191.6,
+      "bruteForceAvgMs": 59.219,
+      "hnswAvgMs": 3.446,
+      "hnswRecallAt10": 0.12
     },
     {
       "vectorCount": 100000,
-      "dim": 16,
+      "dim": 768,
       "k": 10,
-      "hnswBuildMs": 41460.1,
-      "bruteForceAvgMs": 130.465,
-      "hnswAvgMs": 3.254,
-      "hnswRecallAt10": 0.73
+      "hnswBuildMs": 242453.3,
+      "bruteForceAvgMs": 598.042,
+      "hnswAvgMs": 4.301,
+      "hnswRecallAt10": 0.04
     }
   ]
 }

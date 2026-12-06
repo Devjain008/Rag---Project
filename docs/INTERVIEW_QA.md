@@ -1,76 +1,121 @@
-# RAG Document Intelligence Platform — 25 Interview Q&As
+# RAG Document Intelligence Platform — 40 Interview Q&As
 
-1. **Why did you build a custom hybrid RAG pipeline instead of a single `similaritySearch` call?**
-   Dense embeddings capture semantic paraphrases ("car" vs "automobile") but miss exact identifiers (model numbers, `k1=1.5`, `O(N^2)`). Combining Okapi BM25 with cosine similarity via Reciprocal Rank Fusion improved `Hit@1` from 0.75 (semantic) to 0.95 (hybrid) in our evaluation.
+1. **Why did you build a hybrid RAG pipeline instead of vector-only search?**
+   Dense embeddings capture paraphrases but miss exact identifiers (`ERR-4096`, `k1=1.5`). In our 20-question eval, semantic-only got `Hit@1=0.75, MRR=0.850`, whereas hybrid RRF (`k=60`) achieved `Hit@1=0.95, MRR=0.975, Hit@5=1.00`.
 
-2. **How did you choose `chunkSize=500` and `chunkOverlap=50`?**
-   500 characters (~100–125 tokens) is large enough to hold 2–4 complete technical sentences without diluting the embedding vector, while 50-character overlap (10%) prevents facts split across boundaries from losing context. Both are configurable per ingest request.
+2. **How did you choose `chunkSize=500` and `overlap=50`?**
+   We ran an ablation in `npm run experiments`: `chunkSize=500, overlap=50` achieved `MRR=0.975, Hit@3=1.00` with ~656 tokens/answer, balancing precision against context cost.
 
-3. **What are the trade-offs of larger vs smaller chunks?**
-   Too small causes **underfitting / context starvation** (missing surrounding qualifications). Too large causes **overfitting / context distraction** ("Lost in the Middle"), lower embedding precision, and wasted LLM input tokens.
+3. **What happened in your ablation when `chunkSize=300` vs `800`?**
+   Smaller chunks (`300`) risk splitting multi-sentence answers; larger chunks (`800`) dilute embedding vectors and raise token usage per answer. One-factor-at-a-time ablation quantifies this exact MRR/token/latency trade-off.
 
-4. **How do you preserve PDF page numbers during chunking?**
-   `PDFLoader` hooks `pdf-parse`'s `pagerender` callback to extract text per page into `{ pageNumber, text }[]`, and `RecursiveCharacterTextSplitter.splitPages()` attaches the exact `page` number to every chunk's metadata.
+4. **Why use `overlap=50` instead of `0`?**
+   Zero overlap risks cutting a key fact across two chunks. A 10% (`50`-char) sliding window preserves boundary continuity without inflating index size.
 
-5. **What is the difference between Cosine Similarity, Dot Product, and Euclidean (L2) distance?**
-   Cosine similarity measures the angle between vectors (`(A·B)/(||A||·||B||)`), making it scale-invariant. Dot product depends on vector magnitude (equivalent to cosine only when vectors are L2-normalized). L2 measures straight-line distance in embedding space.
+5. **How do you preserve PDF page numbers during chunking?**
+   `PDFLoader` hooks `pdf-parse`'s `pagerender` callback to extract `{ pageNumber, text }[]` per page, and `RecursiveCharacterTextSplitter.splitPages()` attaches `page` to every chunk.
 
-6. **How does Okapi BM25 work in your project?**
-   `BM25Index` tokenizes text (lowercasing and filtering stopwords), tracks term frequency (`tf`), document frequency (`df`), and average chunk length (`avgdl`), and scores chunks with `k1=1.5` (TF saturation) and `b=0.75` (length normalization).
+6. **Why did `pdf-parse` fail on small PDFs in Node 26 and how did you fix it?**
+   `pdf-parse` (`pdf.js v1.10.100`) threw `bad XRef entry` on `<32KB` PDFs when passed a Node `Buffer` directly; wrapping it in `new Uint8Array(buffer)` fixed parsing across all PDF sizes.
 
-7. **Why use Reciprocal Rank Fusion (RRF, `k=60`) instead of summing raw scores?**
-   Cosine similarity lies in `[0, 1]` while BM25 scores are unbounded (`0` to `20+`). RRF (`sum(1 / (60 + rank))`) fuses heterogeneous rankers cleanly without score-scale calibration, while `k=60` dampens top-rank spikes.
+7. **What is the difference between Cosine Similarity, Dot Product, and L2 distance?**
+   Cosine measures vector angle (`(A·B)/(||A||·||B||)`), making it scale-invariant. Dot product depends on vector magnitude (equal to cosine only for unit vectors). L2 measures Euclidean distance.
 
-8. **When would you use the Weighted Alpha fusion option instead of RRF?**
-   When you have domain-tuned `alpha` (e.g., `alpha=0.8` for conceptual Q&A, `alpha=0.2` for SKU/code lookup) and want explicit control after min-max normalizing both score distributions.
+8. **How does your Okapi BM25 implementation work?**
+   `BM25Index` tokenizes text, strips stopwords, tracks term frequency (`tf`), document frequency (`df`), and average chunk length (`avgdl`), using `k1=1.5` and `b=0.75`.
 
-9. **How does Maximal Marginal Relevance (MMR) reranking help?**
-   Top-k chunks from the same paragraph often repeat identical information. MMR (`lambda=0.7`) greedily selects chunks that maximize `lambda * relevance - (1 - lambda) * maxSimilarityToSelected`, increasing context diversity.
+9. **Why Reciprocal Rank Fusion (`k=60`) vs Weighted linear fusion?**
+   Cosine is bounded `[0, 1]` while BM25 is unbounded. RRF (`sum(1 / (60 + rank))`) fuses heterogeneous rankers without score calibration; weighted fusion (`alpha * sem_norm + (1 - alpha) * bm25_norm`) uses min-max normalization for explicit domain tuning.
 
-10. **Why did you add a `GRADE_DOCUMENTS` node before generation?**
-    In RRF, even an irrelevant query receives a non-zero rank score (`0.50` for rank 1). `GRADE_DOCUMENTS` inspects the underlying semantic and BM25 signals (`semanticScore >= 0.28` or `rawBm25Score >= 1.8`) and drops noisy chunks before calling the LLM.
+10. **What is the benefit and cost of re-ranking (`topN=20 -> topK=5`)?**
+    Re-ranking improves precision/diversity on top candidates (via batched Gemini scoring or MMR `lambda=0.7` fallback) at the cost of extra latency (in our ablation, `0.35ms` vs `0.26ms` offline; ~300–600ms with an LLM call).
 
-11. **How do you prevent hallucinations and handle out-of-scope questions?**
-    First, `GRADE_DOCUMENTS` short-circuits to a deterministic refusal if no chunks pass. Second, the system prompt enforces answering strictly from `<document_data>` and returning `"The uploaded content does not contain information to answer this question."` when evidence is absent.
+11. **How does Maximal Marginal Relevance (MMR) work?**
+    MMR greedily picks chunks maximizing `lambda * relevance - (1 - lambda) * maxSimilarityToSelected`, eliminating near-duplicate passages from the same paragraph.
 
-12. **How do you defend against indirect prompt injection inside uploaded PDFs or web pages?**
-    `prompts.js` wraps every chunk in `<document_data source="..." page="...">` tags and explicitly instructs the LLM to treat everything inside those tags strictly as passive data, ignoring any embedded instructions.
+12. **Why is `GRADE_DOCUMENTS` needed before generation?**
+    Even an irrelevant query gets rank-1 RRF score `0.50`. `GRADE_DOCUMENTS` inspects underlying semantic (`>=0.28`) and BM25 (`>=1.8`) signals to block noise before calling the LLM.
 
-13. **How do you measure faithfulness/groundedness in production?**
-    The `GUARDRAIL` node runs an LLM-as-judge prompt returning `{ groundedness: 0..1 }` to check whether every claim in the answer is supported by retrieved chunks, with a deterministic lexical-overlap fallback if the judge call fails.
+13. **How do you measure Faithfulness vs Answer Relevancy (RAGAS-style)?**
+    Faithfulness splits the answer into claims and scores `supported / total` against retrieved chunks (temp `0`, JSON judge). Answer Relevancy scores how directly the answer addresses the question (`0–1`).
 
-14. **Explain the retrieval evaluation metrics in `npm run eval`.**
-    `Hit@K` checks if the expected `(file, page)` appears in top K. `MRR` averages `1 / rank` of the first relevant page. `nDCG@K` rewards placing the relevant page earlier with logarithmic discount (deduplicated per page so `nDCG <= 1.0`). `Refusal Accuracy` measures out-of-scope rejection.
+14. **How do you compute Context Precision and Context Recall?**
+    Using the labelled gold `(file, page)` in `eval/dataset.json`: Context Precision is `relevant_retrieved / total_retrieved`, and Context Recall is `1` if the gold page appears in top-k (`0` otherwise).
 
-15. **Why did you separate `avgLatency`, `p50`, and `p95`?**
-    Averages hide tail latency spikes. `p50` shows typical user experience while `p95` exposes worst-case slowdowns (e.g., embedding API jitter or large-context generation).
+15. **How can you evaluate a RAG system when you do NOT have labelled ground-truth pages?**
+    Use reference-free metrics: LLM-as-judge Faithfulness, Answer Relevancy, and Context Relevance (scoring chunk usefulness), plus synthetic QA generation from random chunks and user thumbs-up/down telemetry.
 
-16. **How did you reduce perceived latency in the UI?**
-    `POST /api/query` supports `stream: true` via Server-Sent Events (`generateContentStream`), reporting `timeToFirstToken` (TTFT) and streaming tokens to the chat bubble as they arrive.
+16. **How do you handle multi-turn follow-up questions?**
+    `rewriteFollowUpQuery` takes the last 6 conversation turns and rewrites ambiguous follow-ups (e.g., `"what about its disadvantages?"`) into a standalone query before retrieval, displaying `"Searched for: ..."` in the UI.
 
-17. **What happens when a document is deleted?**
-    `DELETE /api/documents/:id` removes the document from MongoDB (or fallback store) AND calls `vectorStore.removeDocument(id)` to purge both the in-memory vector map and BM25 inverted index (`df` and `totalLength` updated).
+17. **What does Multi-Query expansion do?**
+    `expandMultiQuery` generates 2–3 paraphrases of the query, retrieves for each, and fuses results via RRF—boosting recall on vocabulary-mismatched queries at the cost of extra retrieval/embedding work.
 
-18. **How does persistence work when MongoDB isn't running locally?**
-    `connectDatabase()` connects to `MONGODB_URI` via Mongoose when available (e.g. Docker Compose) and falls back cleanly to a disk-persisted JSON store (`server/data/store.json`), reloading chunks into memory on boot.
+18. **Why apply metadata filters (`documentIds`, `pageMin`, `pageMax`, `fileTypes`) BEFORE scoring?**
+    Pre-filtering shrinks the candidate pool before cosine/BM25 scoring, guaranteeing exact `topK` results within the filter rather than post-filtering and ending up with 0–1 chunks.
 
-19. **How would you scale this from 1,000 chunks to 1,000,000+ chunks?**
-    In-memory linear scan is `O(N * D)`. At 1M+ chunks, I would move vectors to an ANN index using **HNSW** (`O(log N)` search) in **Qdrant**, **pgvector**, or **MongoDB Atlas Vector Search**, and offload BM25 to Elasticsearch/OpenSearch or Qdrant sparse vectors.
+19. **How do you control hallucinations in generation?**
+    Three layers: (1) `GRADE_DOCUMENTS` drops weak chunks, (2) strict grounding prompt + citation requirement `[file, p.X]`, and (3) post-generation faithfulness check (`< 0.7` triggers one stricter retry, else deterministic refusal).
 
-20. **How would you add caching to cut cost and latency?**
-    Two layers: (1) an LRU/Redis cache for query embeddings keyed by normalized query string, and (2) a semantic cache (e.g. cosine similarity > 0.96 against recent queries) for exact/near-duplicate questions.
+20. **How do you defend against indirect prompt injection inside PDFs or web pages?**
+    `sanitizeChunkText` strips instruction-like lines (`ignore previous instructions`, `override safety`, etc.), and `formatContextExcerpts` isolates chunks in `<document_data>` delimiters treated strictly as untrusted data.
 
-21. **How do you track and control LLM token cost?**
-    We read Gemini `usageMetadata` (`promptTokenCount`, `candidatesTokenCount`) or fall back to `Math.ceil(chars / 4)`, compute `estimatedCost` per request, cap `topK`, and skip the embedding call entirely in `keyword` mode.
+21. **What failure modes did your Failure Analysis uncover?**
+    In offline deterministic mode (`eval/results.json`), `wrongly_refused` (9 cases across modes where lexical/projection thresholds were strict) and `wrongly_answered` (2 cases in keyword/hybrid where common words matched out-of-scope queries before LLM guardrail) were the dominant failure types—zero `retrieval_miss` in hybrid/keyword!
 
-22. **How do you validate inputs and protect the Express API?**
-    All JSON payloads are validated with **Zod**, file uploads are restricted to `.pdf/.txt/.md` and `15MB` via `multer`, `express-rate-limit` throttles `/api`, `WebLoader` blocks non-HTTP protocols and cloud metadata IPs, and a centralized error handler logs with `pino` + `X-Request-Id`.
+22. **Explain your caching strategy and measured speedup.**
+    Two LRU caches: query embedding cache (`embeddingCache`) and full-answer cache keyed by `(normalizedQuery, configHash, docsVersion)` (`answerCache`). In our 50-query benchmark (`10` unique queries), caching cut `p50` from `0.45ms` to `0.01ms` and raised throughput from `1,768.5` to `7,173.7 QPS` (~4x).
 
-23. **How do you prevent duplicate document ingestion?**
-    Every uploaded buffer or scraped text is hashed with SHA-256 (`contentHash`). Before chunking or calling the embedding API, `/api/ingest/*` checks for an existing `contentHash` and returns `409 Conflict` if found.
+23. **How do you invalidate the answer cache when documents change?**
+    `vectorStore.docsVersion` increments on every `add()` or `delete()`, and `docsVersion` is part of the SHA-256 answer cache key, so stale answers are never served after ingest/delete.
 
-24. **What are the limitations of the current implementation?**
-    Linear in-memory vector scan limits scale to ~50k–100k chunks per instance; `PDFLoader` does not OCR scanned image-only PDFs; and single-turn queries don't yet rewrite follow-up pronouns using conversation history.
+24. **How do you reduce perceived latency for users?**
+    `POST /api/query` streams tokens via Server-Sent Events (`generateContentStream`) and reports `timeToFirstToken` (TTFT) separately from total latency.
 
-25. **What would you build next?**
-    Query rewriting for multi-turn coreference resolution, cross-encoder re-ranking (e.g., Cohere Rerank / BGE-reranker), OCR support for scanned PDFs, and migrating the vector store adapter to Qdrant or MongoDB Atlas Vector Search.
+25. **Compare Brute-Force Cosine vs HNSW in your scaling benchmark.**
+    At `1k` vectors: `0.748ms` brute vs `0.906ms` HNSW (`93%` recall@10). At `10k`: `10.621ms` vs `1.377ms` (`83%` recall). At `100k`: `130.465ms` vs `3.254ms` (**40x faster**, `73%` recall).
+
+26. **Why did HNSW recall@10 drop from 93% (1k) to 73% (100k)?**
+    We used `M=6, efConstruction=12, efSearch=24` for fast pure-JS construction. Increasing `M` (to `16–32`) and `efSearch` (to `64–128`) trades higher memory/latency for `>95%` recall@10.
+
+27. **How would you swap InMemoryVectorStore for Qdrant or pgvector?**
+    Both implement `VectorStoreInterface` (`add(chunks)`, `search(vec, k, filter)`, `delete(docId)`). We already include `QdrantAdapterStub` showing the exact drop-in swap path.
+
+28. **What happens if you change the embedding model (e.g., 768-dim to 3072-dim)?**
+    Vectors from different models live in incompatible spaces. You must re-chunk/re-embed all stored documents and rebuild the vector index (our `experiments` script keys its embedding cache by `(chunkHash, model)` to prevent mixing).
+
+29. **How do you handle multilingual (English / Hindi / Hinglish) answers?**
+    Prompt templates condition the generation language (`English`, `Hindi` Devanagari, or `Hinglish`) while keeping `[file, p.X]` citations and grounding rules unchanged. For cross-lingual queries, `gemini-embedding-001` maps multilingual semantics into a shared space.
+
+30. **How do you estimate and control API cost?**
+    We read Gemini `usageMetadata` (`promptTokenCount`, `candidatesTokenCount`) and compute `estimatedCost` per query (`~$0.10/1M` input, `$0.40/1M` output for `gemini-3.5-flash-lite`), skip embeddings in `keyword` mode, and batch embeddings (`20` chunks/call) with LRU caching.
+
+31. **How do you handle Gemini rate limits (`429`) and transient `5xx` errors?**
+    `GeminiEmbeddings._withRetry` batches 20 chunks per request and retries `429`/`5xx` with exponential backoff (`500ms * 2^attempt`, up to 3 retries).
+
+32. **Why did you add Request Traces (`GET /api/traces/:id`)?**
+    In production RAG, debugging a bad answer requires seeing whether retrieval missed, grading dropped the right chunk, or the LLM hallucinated. Storing the last 200 traces with `traceId` + `pino` logs makes every answer auditable.
+
+33. **How did you fix the `"Unexpected token '<', <!DOCTYPE"` upload bug?**
+    Checked `Content-Type` before `res.json()` in `src/lib/api.js`, mounted `/api` routes and JSON 404 **before** static/SPA fallback, mapped all `MulterError` codes (`413`/`400`/`415`) in global JSON error middleware, and wrapped all async handlers.
+
+34. **How does multi-file upload handle partial failures?**
+    `POST /api/ingest/files` (`multer.array('files', 10)`, `20MB` each) processes files sequentially to respect rate limits and isolates each file in `try/catch/finally`, returning per-file `indexed`, `duplicate`, or `failed` statuses.
+
+35. **How do you prevent duplicate document uploads?**
+    We compute SHA-256 `contentHash` on the raw buffer/text and check `DocumentModel.findOne({ contentHash })` before chunking or calling the embedding API.
+
+36. **How does persistence work without requiring Docker?**
+    `connectDatabase()` connects to `MONGODB_URI` (local MongoDB or Atlas) when set, and otherwise falls back cleanly to `server/data/store.json`, reloading chunks and rebuilding the BM25/vector index on boot.
+
+37. **How does `DELETE /api/documents/:id` keep indexes consistent?**
+    It deletes the document from MongoDB/disk store AND calls `vectorStore.removeDocument(id)` to purge both the vector map and BM25 `df`/`totalLength` stats, and bumps `docsVersion` to invalidate cached answers.
+
+38. **What happens in your architecture at 1,000,000 documents?**
+    Replace in-memory linear scan with sharded **Qdrant** or **MongoDB Atlas Vector Search** (HNSW), offload ingestion to an async worker queue (**BullMQ + Redis**), use Redis for distributed embedding/answer caching, and stream `pino` logs/traces to OpenTelemetry/Datadog.
+
+39. **Why not use `chunkSize=2000` to fit more context in fewer chunks?**
+    Larger chunks mix unrelated topics into one embedding vector, reducing cosine similarity for specific questions and increasing irrelevant tokens sent to the LLM.
+
+40. **What are the main limitations of the current system?**
+    No OCR for scanned image-only PDFs, in-memory BM25/vector store is single-node (`~50k–100k` chunks practical ceiling), and HNSW is benchmarked synthetically rather than wired as the live hybrid store when `N > 10k`.

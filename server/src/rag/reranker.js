@@ -1,5 +1,6 @@
 import { GoogleGenerativeAI } from '@google/generative-ai';
 import { mmrRerank } from '../vectorstore/vectorStore.js';
+import { logger } from '../utils/logger.js';
 
 export function parseRerankJson(rawText) {
   if (!rawText || typeof rawText !== 'string') return null;
@@ -74,8 +75,16 @@ ${items}`;
           return reranked;
         }
       }
-    } catch {
-      // Fall through to MMR
+    } catch (err) {
+      logger.warn({ err: err.message }, 'Gemini rerank failed; falling back to MMR');
+      const mmr = mmrRerank(candidates, topK, 0.7).map((c, idx) => ({
+        ...c,
+        rerankScore: c.fusedScore,
+        rank: idx + 1
+      }));
+      mmr.degraded = true;
+      mmr.degradedReason = `rerank_fallback: ${err.message}`;
+      return mmr;
     }
   }
 

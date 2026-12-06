@@ -1,8 +1,9 @@
 import mongoose from 'mongoose';
-import { dbState, getFallbackStore, saveFallbackStore } from '../db/connection.js';
+import { dbState, getFallbackStore, scheduleSave } from '../db/connection.js';
 
 const FeedbackSchema = new mongoose.Schema({
   feedbackId: { type: String, required: true, unique: true },
+  ownerId: { type: String, default: 'default', index: true },
   sessionId: { type: String, default: 'default' },
   messageId: { type: String, required: true },
   question: { type: String, default: '' },
@@ -16,14 +17,14 @@ const MongooseFeedback = mongoose.models.Feedback || mongoose.model('Feedback', 
 
 export const FeedbackModel = {
   async create(data) {
-    const item = { ...data, createdAt: new Date() };
+    const item = { ownerId: 'default', ...data, createdAt: new Date() };
     if (dbState.mode === 'mongodb') {
       const created = await MongooseFeedback.create(item);
       return created.toObject();
     }
     const store = getFallbackStore();
     store.feedbacks.push(item);
-    saveFallbackStore();
+    scheduleSave('feedbacks');
     return item;
   },
 
@@ -33,7 +34,7 @@ export const FeedbackModel = {
     }
     const store = getFallbackStore();
     return store.feedbacks.filter(f =>
-      Object.entries(query).every(([k, v]) => f[k] === v)
+      Object.entries(query).every(([k, v]) => (f[k] ?? 'default') === v)
     );
   }
 };

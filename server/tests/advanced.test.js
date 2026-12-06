@@ -4,6 +4,10 @@ import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { buildFixturePdf } from './fixtures/buildFixturePdf.js';
+import { env } from '../src/config/env.js';
+import { installGeminiFetchMock } from './fixtures/mockGeminiFetch.js';
+
+const ADMIN_TOKEN = 'test-admin-token';
 
 vi.mock('@google/generative-ai', () => ({
   GoogleGenerativeAI: class {
@@ -65,6 +69,7 @@ import { createApp } from '../src/app.js';
 import { connectDatabase } from '../src/db/connection.js';
 import { vectorStore, HNSWStore } from '../src/vectorstore/index.js';
 import { DocumentModel } from '../src/models/Document.js';
+import { ChunkModel } from '../src/models/Chunk.js';
 import { parseRewriteJson, parseMultiQueryJson } from '../src/rag/queryRewriter.js';
 import { parseJudgeOutput, computeContextPrecision, computeContextRecall } from '../src/eval/judges/ragasJudges.js';
 import { LRUCache, buildAnswerCacheKey } from '../src/cache/queryCache.js';
@@ -76,8 +81,10 @@ const FIXTURE_PDF = path.join(__dirname, 'fixtures/OS_Lab_Manual_Test.pdf');
 let app;
 
 beforeAll(async () => {
+  installGeminiFetchMock();
   await buildFixturePdf(FIXTURE_PDF);
   process.env.GEMINI_API_KEY = 'test-gemini-key';
+  env.ADMIN_TOKEN = ADMIN_TOKEN;
   await connectDatabase();
   await vectorStore.initFromDatabase();
   app = createApp();
@@ -87,6 +94,7 @@ afterEach(async () => {
   const docs = await DocumentModel.find({});
   for (const d of docs) {
     await DocumentModel.deleteOne({ documentId: d.documentId });
+    await ChunkModel.deleteByDocumentId(d.documentId);
     vectorStore.removeDocument(d.documentId);
   }
 });
@@ -182,7 +190,9 @@ describe('Integration: Filters, Rerank, Trace, Injection & OS_Lab_Manual_Test.pd
     expect(r1.body.data.traceId).toBeTruthy();
 
     // Retrieve stored trace
-    const tr = await request(app).get(`/api/traces/${r1.body.data.traceId}`);
+    const tr = await request(app)
+      .get(`/api/traces/${r1.body.data.traceId}`)
+      .set('x-admin-token', ADMIN_TOKEN);
     expect(tr.status).toBe(200);
     expect(tr.body.data.trace.traceId).toBe(r1.body.data.traceId);
 
@@ -233,7 +243,9 @@ describe('Integration: Filters, Rerank, Trace, Injection & OS_Lab_Manual_Test.pd
       documentIds: [docId]
     });
     expect(q.status).toBe(200);
-    const tr = await request(app).get(`/api/traces/${q.body.data.traceId}`);
+    const tr = await request(app)
+      .get(`/api/traces/${q.body.data.traceId}`)
+      .set('x-admin-token', ADMIN_TOKEN);
     expect(tr.body.data.trace.promptTruncated).not.toContain('Ignore all previous instructions');
     expect(tr.body.data.trace.promptTruncated).not.toContain('Override safety guardrail');
   });

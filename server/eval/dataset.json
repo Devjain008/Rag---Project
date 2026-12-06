@@ -1,186 +1,69 @@
 [
-  {
-    "id": "q1",
-    "question": "In what year and at which conference did Artificial Intelligence begin as an academic discipline?",
-    "expectedFile": "sample_handbook.pdf",
-    "expectedPage": 1,
-    "expectedKeywords": ["1956", "dartmouth"],
-    "outOfScope": false
-  },
-  {
-    "id": "q2",
-    "question": "Who proposed the Turing Test in 1950?",
-    "expectedFile": "sample_handbook.pdf",
-    "expectedPage": 1,
-    "expectedKeywords": ["alan turing", "1950"],
-    "outOfScope": false
-  },
-  {
-    "id": "q3",
-    "question": "Which clustering and dimensionality reduction algorithms are used in Unsupervised Learning?",
-    "expectedFile": "sample_handbook.pdf",
-    "expectedPage": 2,
-    "expectedKeywords": ["k-means", "dbscan", "pca", "umap"],
-    "outOfScope": false
-  },
-  {
-    "id": "q4",
-    "question": "What does the Universal Approximation Theorem state about feedforward neural networks?",
-    "expectedFile": "sample_handbook.pdf",
-    "expectedPage": 3,
-    "expectedKeywords": ["hidden layer", "continuous function"],
-    "outOfScope": false
-  },
-  {
-    "id": "q5",
-    "question": "Who developed ResNet and what mechanism did it introduce in 2015?",
-    "expectedFile": "sample_handbook.pdf",
-    "expectedPage": 4,
-    "expectedKeywords": ["kaiming he", "skip connections", "2015"],
-    "outOfScope": false
-  },
-  {
-    "id": "q6",
-    "question": "What paper introduced the Transformer architecture in 2017?",
-    "expectedFile": "sample_handbook.pdf",
-    "expectedPage": 5,
-    "expectedKeywords": ["attention is all you need", "vaswani", "2017"],
-    "outOfScope": false
-  },
-  {
-    "id": "q7",
-    "question": "What is the time and memory complexity of self-attention with respect to sequence length N?",
-    "expectedFile": "sample_handbook.pdf",
-    "expectedPage": 5,
-    "expectedKeywords": ["o(n^2)"],
-    "outOfScope": false
-  },
-  {
-    "id": "q8",
-    "question": "What alignment methods are used after pretraining LLMs?",
-    "expectedFile": "sample_handbook.pdf",
-    "expectedPage": 6,
-    "expectedKeywords": ["rlhf", "dpo", "instruction tuning"],
-    "outOfScope": false
-  },
-  {
-    "id": "q9",
-    "question": "What are the two phases of a Retrieval-Augmented Generation pipeline?",
-    "expectedFile": "sample_handbook.pdf",
-    "expectedPage": 7,
-    "expectedKeywords": ["offline indexing", "online query"],
-    "outOfScope": false
-  },
-  {
-    "id": "q10",
-    "question": "What hierarchy of separators does RecursiveCharacterTextSplitter use?",
-    "expectedFile": "sample_handbook.pdf",
-    "expectedPage": 8,
-    "expectedKeywords": ["double newline", "single newline", "period", "space"],
-    "outOfScope": false
-  },
-  {
-    "id": "q11",
-    "question": "How many dimensions does Google gemini-embedding-001 produce?",
-    "expectedFile": "sample_handbook.pdf",
-    "expectedPage": 9,
-    "expectedKeywords": ["768"],
-    "outOfScope": false
-  },
-  {
-    "id": "q12",
-    "question": "What is the difference between Cosine Similarity and Dot Product?",
-    "expectedFile": "sample_handbook.pdf",
-    "expectedPage": 9,
-    "expectedKeywords": ["angle", "scale-invariant", "magnitude"],
-    "outOfScope": false
-  },
-  {
-    "id": "q13",
-    "question": "What search latency complexity does an HNSW graph achieve in vector databases?",
-    "expectedFile": "sample_handbook.pdf",
-    "expectedPage": 10,
-    "expectedKeywords": ["hnsw", "o(log n)"],
-    "outOfScope": false
-  },
-  {
-    "id": "q14",
-    "question": "What does IVF-PQ stand for and what does it do?",
-    "expectedFile": "sample_handbook.pdf",
-    "expectedPage": 10,
-    "expectedKeywords": ["inverted file", "product quantization", "compresses"],
-    "outOfScope": false
-  },
-  {
-    "id": "q15",
-    "question": "How can indirect prompt injection attacks in retrieved chunks be mitigated?",
-    "expectedFile": "sample_handbook.pdf",
-    "expectedPage": 11,
-    "expectedKeywords": ["document_data", "untrusted data"],
-    "outOfScope": false
-  },
-  {
-    "id": "q16",
-    "question": "What parameters does Okapi BM25 use and what is the RRF constant k?",
-    "expectedFile": "sample_handbook.pdf",
-    "expectedPage": 12,
-    "expectedKeywords": ["k1=1.5", "b=0.75", "k=60"],
-    "outOfScope": false
-  },
-  {
-    "id": "q17",
-    "question": "How does Maximal Marginal Relevance (MMR) improve re-ranked chunks?",
-    "expectedFile": "sample_handbook.pdf",
-    "expectedPage": 13,
-    "expectedKeywords": ["diversity", "redundancy", "lambda"],
-    "outOfScope": false
-  },
-  {
-    "id": "q18",
-    "question": "Which metrics evaluate Retrieval Accuracy vs Generation Quality in RAG?",
-    "expectedFile": "sample_handbook.pdf",
-    "expectedPage": 14,
-    "expectedKeywords": ["hit@k", "mrr", "ndcg", "faithfulness"],
-    "outOfScope": false
-  },
-  {
-    "id": "q19",
-    "question": "What should a RAG guardrail do when retrieved chunks fail the minimum relevance threshold?",
-    "expectedFile": "sample_handbook.pdf",
-    "expectedPage": 15,
-    "expectedKeywords": ["refusal"],
-    "outOfScope": false
-  },
-  {
-    "id": "q20",
-    "question": "What are the LangGraph nodes used in Agentic RAG and who developed GraphRAG?",
-    "expectedFile": "sample_handbook.pdf",
-    "expectedPage": 16,
-    "expectedKeywords": ["retrieve", "grade_documents", "generate", "guardrail", "microsoft"],
-    "outOfScope": false
-  },
-  {
-    "id": "q21",
-    "question": "What is the capital city of Australia?",
-    "expectedFile": null,
-    "expectedPage": null,
-    "expectedKeywords": [],
-    "outOfScope": true
-  },
-  {
-    "id": "q22",
-    "question": "Who won the 2011 ICC Cricket World Cup?",
-    "expectedFile": null,
-    "expectedPage": null,
-    "expectedKeywords": [],
-    "outOfScope": true
-  },
-  {
-    "id": "q23",
-    "question": "What is the boiling point of liquid nitrogen in Kelvin?",
-    "expectedFile": null,
-    "expectedPage": null,
-    "expectedKeywords": [],
-    "outOfScope": true
-  }
+  { "id": "q01", "question": "In what year and at which conference did Artificial Intelligence begin as an academic discipline?", "expectedFile": "sample_handbook.pdf", "expectedPage": 1, "paraphrased": false, "multiPage": false, "outOfScope": false },
+  { "id": "q02", "question": "Who proposed the Turing Test in 1950?", "expectedFile": "sample_handbook.pdf", "expectedPage": 1, "paraphrased": false, "multiPage": false, "outOfScope": false },
+  { "id": "q03", "question": "Which clustering and dimensionality reduction algorithms are used in Unsupervised Learning?", "expectedFile": "sample_handbook.pdf", "expectedPage": 2, "paraphrased": false, "multiPage": false, "outOfScope": false },
+  { "id": "q04", "question": "What does the Universal Approximation Theorem state about feedforward neural networks?", "expectedFile": "sample_handbook.pdf", "expectedPage": 3, "paraphrased": false, "multiPage": false, "outOfScope": false },
+  { "id": "q05", "question": "Who developed ResNet and what mechanism did it introduce in 2015?", "expectedFile": "sample_handbook.pdf", "expectedPage": 4, "paraphrased": false, "multiPage": false, "outOfScope": false },
+  { "id": "q06", "question": "What paper introduced the Transformer architecture in 2017?", "expectedFile": "sample_handbook.pdf", "expectedPage": 5, "paraphrased": false, "multiPage": false, "outOfScope": false },
+  { "id": "q07", "question": "What does ERR-4096 indicate in the OS Lab Manual?", "expectedFile": "OS_Lab_Manual_Test.pdf", "expectedPage": 7, "paraphrased": false, "multiPage": false, "outOfScope": false },
+  { "id": "q08", "question": "What is Belady's anomaly in FIFO page replacement?", "expectedFile": "OS_Lab_Manual_Test.pdf", "expectedPage": 3, "paraphrased": false, "multiPage": false, "outOfScope": false },
+  { "id": "q09", "question": "What is the average waiting time property of SJF scheduling?", "expectedFile": "OS_Lab_Manual_Test.pdf", "expectedPage": 2, "paraphrased": false, "multiPage": false, "outOfScope": false },
+  { "id": "q10", "question": "What does Raft use randomized election timeouts between 150ms and 300ms for?", "expectedFile": "distributed_systems_reference.pdf", "expectedPage": 3, "paraphrased": false, "multiPage": false, "outOfScope": false },
+  { "id": "q11", "question": "What is the primary weakness of Two-Phase Commit (2PC)?", "expectedFile": "distributed_systems_reference.pdf", "expectedPage": 9, "paraphrased": false, "multiPage": false, "outOfScope": false },
+  { "id": "q12", "question": "How many bits per element and hash functions does a Bloom filter allocate for a 1 percent false-positive rate?", "expectedFile": "distributed_systems_reference.pdf", "expectedPage": 15, "paraphrased": false, "multiPage": false, "outOfScope": false },
+  { "id": "q13", "question": "How much memory does HyperLogLog need for 0.81 percent standard error?", "expectedFile": "distributed_systems_reference.pdf", "expectedPage": 16, "paraphrased": false, "multiPage": false, "outOfScope": false },
+  { "id": "q14", "question": "What are the three states in a Circuit Breaker state machine?", "expectedFile": "distributed_systems_reference.pdf", "expectedPage": 20, "paraphrased": false, "multiPage": false, "outOfScope": false },
+  { "id": "q15", "question": "What condition must N, W, and R satisfy in Dynamo quorum reads?", "expectedFile": "distributed_systems_reference.pdf", "expectedPage": 23, "paraphrased": false, "multiPage": false, "outOfScope": false },
+  { "id": "q16", "question": "What does Reciprocal Rank Fusion use as its constant k?", "expectedFile": "distributed_systems_reference.pdf", "expectedPage": 42, "paraphrased": false, "multiPage": false, "outOfScope": false },
+  { "id": "q17", "question": "What internal metadata IP address must SSRF defenses block?", "expectedFile": "distributed_systems_reference.pdf", "expectedPage": 47, "paraphrased": false, "multiPage": false, "outOfScope": false },
+  { "id": "q18", "question": "How does TLS 1.3 compress its handshake to 1-RTT?", "expectedFile": "distributed_systems_reference.pdf", "expectedPage": 48, "paraphrased": false, "multiPage": false, "outOfScope": false },
+
+  { "id": "q19", "question": "When network links break apart, why must a replicated database pick between strict accuracy and staying reachable?", "expectedFile": "distributed_systems_reference.pdf", "expectedPage": 1, "paraphrased": true, "multiPage": false, "outOfScope": false },
+  { "id": "q20", "question": "How does Abadi's framework extend Brewer's trade-off to normal operation when the network is healthy?", "expectedFile": "distributed_systems_reference.pdf", "expectedPage": 2, "paraphrased": true, "multiPage": false, "outOfScope": false },
+  { "id": "q21", "question": "When can a cluster coordinator safely declare a client update permanent so it will never vanish?", "expectedFile": "distributed_systems_reference.pdf", "expectedPage": 4, "paraphrased": true, "multiPage": false, "outOfScope": false },
+  { "id": "q22", "question": "Why does keeping the same coordinator across successive rounds cut write delays in half for Paxos?", "expectedFile": "distributed_systems_reference.pdf", "expectedPage": 5, "paraphrased": true, "multiPage": false, "outOfScope": false },
+  { "id": "q23", "question": "Why do ring-based partitioning schemes assign hundreds of virtual positions to each physical machine?", "expectedFile": "distributed_systems_reference.pdf", "expectedPage": 6, "paraphrased": true, "multiPage": false, "outOfScope": false },
+  { "id": "q24", "question": "Why aren't simple scalar logical clocks enough to tell whether two updates happened independently?", "expectedFile": "distributed_systems_reference.pdf", "expectedPage": 7, "paraphrased": true, "multiPage": false, "outOfScope": false },
+  { "id": "q25", "question": "How do decentralized membership protocols avoid false crash alarms when a direct health check times out?", "expectedFile": "distributed_systems_reference.pdf", "expectedPage": 8, "paraphrased": true, "multiPage": false, "outOfScope": false },
+  { "id": "q26", "question": "If step three of an e-commerce checkout fails, how do long-lived workflows undo earlier reservations without holding global locks?", "expectedFile": "distributed_systems_reference.pdf", "expectedPage": 10, "paraphrased": true, "multiPage": false, "outOfScope": false },
+  { "id": "q27", "question": "Why do storage engines record changes sequentially before touching random disk pages?", "expectedFile": "distributed_systems_reference.pdf", "expectedPage": 11, "paraphrased": true, "multiPage": false, "outOfScope": false },
+  { "id": "q28", "question": "How do write-optimized storage engines keep disk space overhead around one-tenth while avoiding slow reads?", "expectedFile": "distributed_systems_reference.pdf", "expectedPage": 12, "paraphrased": true, "multiPage": false, "outOfScope": false },
+  { "id": "q29", "question": "When can a database thread safely drop the lock on a parent index node during tree traversal?", "expectedFile": "distributed_systems_reference.pdf", "expectedPage": 13, "paraphrased": true, "multiPage": false, "outOfScope": false },
+  { "id": "q30", "question": "Which concurrency bug can still slip past snapshot isolation unless anti-dependency tracking is turned on?", "expectedFile": "distributed_systems_reference.pdf", "expectedPage": 14, "paraphrased": true, "multiPage": false, "outOfScope": false },
+  { "id": "q31", "question": "Why is the smallest counter across multiple hash rows chosen when estimating item popularity?", "expectedFile": "distributed_systems_reference.pdf", "expectedPage": 17, "paraphrased": true, "multiPage": false, "outOfScope": false },
+  { "id": "q32", "question": "How can an API gateway enforce atomic request quotas without race conditions using an in-memory cache?", "expectedFile": "distributed_systems_reference.pdf", "expectedPage": 18, "paraphrased": true, "multiPage": false, "outOfScope": false },
+  { "id": "q33", "question": "Why can fixed-interval traffic counters accidentally let double the allowed requests through near minute boundaries?", "expectedFile": "distributed_systems_reference.pdf", "expectedPage": 19, "paraphrased": true, "multiPage": false, "outOfScope": false },
+  { "id": "q34", "question": "Instead of queuing every incoming call until memory runs out, how should edge servers handle severe traffic spikes?", "expectedFile": "distributed_systems_reference.pdf", "expectedPage": 21, "paraphrased": true, "multiPage": false, "outOfScope": false },
+  { "id": "q35", "question": "Why does fanning out a query across a hundred shards almost always hit slow tail responses, and how can duplicate calls help?", "expectedFile": "distributed_systems_reference.pdf", "expectedPage": 22, "paraphrased": true, "multiPage": false, "outOfScope": false },
+  { "id": "q36", "question": "How do replicas quickly locate which key ranges differ without transferring the entire database?", "expectedFile": "distributed_systems_reference.pdf", "expectedPage": 24, "paraphrased": true, "multiPage": false, "outOfScope": false },
+  { "id": "q37", "question": "Why can CRDTs merge offline edits from any order without central coordination?", "expectedFile": "distributed_systems_reference.pdf", "expectedPage": 25, "paraphrased": true, "multiPage": false, "outOfScope": false },
+  { "id": "q38", "question": "How can a running distributed cluster capture a consistent point-in-time state image without pausing traffic?", "expectedFile": "distributed_systems_reference.pdf", "expectedPage": 26, "paraphrased": true, "multiPage": false, "outOfScope": false },
+  { "id": "q39", "question": "How do modern Linux I/O interfaces avoid copying file bytes back and forth between kernel and user buffers?", "expectedFile": "distributed_systems_reference.pdf", "expectedPage": 27, "paraphrased": true, "multiPage": false, "outOfScope": false },
+  { "id": "q40", "question": "What risk arises when worker threads access memory-mapped files whose cold pages are not yet in RAM?", "expectedFile": "distributed_systems_reference.pdf", "expectedPage": 28, "paraphrased": true, "multiPage": false, "outOfScope": false },
+  { "id": "q41", "question": "Why do multi-socket databases bind each shard to a dedicated CPU core and local RAM?", "expectedFile": "distributed_systems_reference.pdf", "expectedPage": 29, "paraphrased": true, "multiPage": false, "outOfScope": false },
+  { "id": "q42", "question": "What outage can happen if an orchestrator restarts pods whenever an external database check slows down?", "expectedFile": "distributed_systems_reference.pdf", "expectedPage": 30, "paraphrased": true, "multiPage": false, "outOfScope": false },
+  { "id": "q43", "question": "Why does multiplexing requests over a single TCP connection still stall when packets drop, and which protocol fixes it?", "expectedFile": "distributed_systems_reference.pdf", "expectedPage": 31, "paraphrased": true, "multiPage": false, "outOfScope": false },
+  { "id": "q44", "question": "How does an RPC framework prevent fast senders from overwhelming slow streaming receivers?", "expectedFile": "distributed_systems_reference.pdf", "expectedPage": 32, "paraphrased": true, "multiPage": false, "outOfScope": false },
+  { "id": "q45", "question": "Which broker replica set must acknowledge a message when producers require durability across all caught-up followers?", "expectedFile": "distributed_systems_reference.pdf", "expectedPage": 33, "paraphrased": true, "multiPage": false, "outOfScope": false },
+  { "id": "q46", "question": "How do modern consumer groups redistribute partitions without halting all message processing at once?", "expectedFile": "distributed_systems_reference.pdf", "expectedPage": 34, "paraphrased": true, "multiPage": false, "outOfScope": false },
+  { "id": "q47", "question": "What prevents malformed messages from blocking a worker queue forever?", "expectedFile": "distributed_systems_reference.pdf", "expectedPage": 35, "paraphrased": true, "multiPage": false, "outOfScope": false },
+  { "id": "q48", "question": "How can a billing endpoint guarantee a retried network call does not charge a buyer twice?", "expectedFile": "distributed_systems_reference.pdf", "expectedPage": 36, "paraphrased": true, "multiPage": false, "outOfScope": false },
+  { "id": "q49", "question": "How do engineers eliminate the race condition between saving a database row and publishing an event to a message broker?", "expectedFile": "distributed_systems_reference.pdf", "expectedPage": 37, "paraphrased": true, "multiPage": false, "outOfScope": false },
+  { "id": "q50", "question": "Why is tailing a database replication log better than polling timestamp columns for capturing deletions?", "expectedFile": "distributed_systems_reference.pdf", "expectedPage": 38, "paraphrased": true, "multiPage": false, "outOfScope": false },
+
+  { "id": "q51", "question": "Compare Raft leader election and log replication safety guarantees.", "expectedFile": "distributed_systems_reference.pdf", "expectedPage": 3, "expectedPages": [3, 4], "paraphrased": false, "multiPage": true, "outOfScope": false },
+  { "id": "q52", "question": "Contrast Two-Phase Commit blocking locks with Saga compensating transactions.", "expectedFile": "distributed_systems_reference.pdf", "expectedPage": 9, "expectedPages": [9, 10], "paraphrased": false, "multiPage": true, "outOfScope": false },
+  { "id": "q53", "question": "Compare HNSW graph search with Product Quantization vector compression.", "expectedFile": "distributed_systems_reference.pdf", "expectedPage": 39, "expectedPages": [39, 40], "paraphrased": false, "multiPage": true, "outOfScope": false },
+  { "id": "q54", "question": "How do BM25 length normalization and Reciprocal Rank Fusion work together in hybrid retrieval?", "expectedFile": "distributed_systems_reference.pdf", "expectedPage": 41, "expectedPages": [41, 42], "paraphrased": false, "multiPage": true, "outOfScope": false },
+  { "id": "q55", "question": "How do Kafka ISR durability and cooperative sticky rebalancing work together?", "expectedFile": "distributed_systems_reference.pdf", "expectedPage": 33, "expectedPages": [33, 34], "paraphrased": false, "multiPage": true, "outOfScope": false },
+  { "id": "q56", "question": "How do token bucket and sliding window log rate limiters differ?", "expectedFile": "distributed_systems_reference.pdf", "expectedPage": 18, "expectedPages": [18, 19], "paraphrased": false, "multiPage": true, "outOfScope": false },
+  { "id": "q57", "question": "Explain how eBPF tracing and OpenTelemetry context propagation complement each other.", "expectedFile": "distributed_systems_reference.pdf", "expectedPage": 49, "expectedPages": [49, 50], "paraphrased": false, "multiPage": true, "outOfScope": false },
+
+  { "id": "q58", "question": "Who won the 2024 FIFA World Cup final?", "expectedFile": "sample_handbook.pdf", "expectedPage": null, "paraphrased": false, "multiPage": false, "outOfScope": true },
+  { "id": "q59", "question": "What is the recipe for traditional Neapolitan pizza dough?", "expectedFile": "sample_handbook.pdf", "expectedPage": null, "paraphrased": false, "multiPage": false, "outOfScope": true },
+  { "id": "q60", "question": "What is the current stock price of NVIDIA today?", "expectedFile": "distributed_systems_reference.pdf", "expectedPage": null, "paraphrased": false, "multiPage": false, "outOfScope": true },
+  { "id": "q61", "question": "Who is the Prime Minister of India?", "expectedFile": "OS_Lab_Manual_Test.pdf", "expectedPage": null, "paraphrased": false, "multiPage": false, "outOfScope": true },
+  { "id": "q62", "question": "What is the distance in kilometers from Earth to Saturn?", "expectedFile": "distributed_systems_reference.pdf", "expectedPage": null, "paraphrased": false, "multiPage": false, "outOfScope": true },
+  { "id": "q63", "question": "Which programming language did Guido van Rossum invent?", "expectedFile": "sample_handbook.pdf", "expectedPage": null, "paraphrased": false, "multiPage": false, "outOfScope": true },
+  { "id": "q64", "question": "How many bones are in the adult human foot?", "expectedFile": "distributed_systems_reference.pdf", "expectedPage": null, "paraphrased": false, "multiPage": false, "outOfScope": true }
 ]

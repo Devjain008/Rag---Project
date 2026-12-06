@@ -1,5 +1,6 @@
 import express from 'express';
 import cors from 'cors';
+import helmet from 'helmet';
 import rateLimit from 'express-rate-limit';
 import path from 'path';
 import { fileURLToPath } from 'url';
@@ -19,8 +20,20 @@ export function createApp() {
 
   app.use(requestIdMiddleware);
   app.use(
+    helmet({
+      contentSecurityPolicy: false
+    })
+  );
+
+  const allowedOrigins = env.CORS_ORIGIN.split(',')
+    .map(s => s.trim())
+    .filter(Boolean);
+  const isWildcardAllowed = env.NODE_ENV !== 'production' && allowedOrigins.includes('*');
+
+  app.use(
     cors({
-      origin: env.CORS_ORIGIN === '*' ? true : env.CORS_ORIGIN.split(',').map(s => s.trim())
+      origin: isWildcardAllowed ? true : allowedOrigins.filter(o => o !== '*'),
+      credentials: true
     })
   );
   app.use(express.json({ limit: '10mb' }));

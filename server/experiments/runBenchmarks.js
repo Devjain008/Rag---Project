@@ -10,8 +10,8 @@ import { computePercentile } from '../eval/metricsMath.js';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const BENCHMARK_OUT = path.join(__dirname, 'benchmarks.json');
 
-function randomUnitVec(dim = 64) {
-  const vec = new Array(dim);
+function randomUnitVec(dim = 768) {
+  const vec = new Float32Array(dim);
   let norm = 0;
   for (let i = 0; i < dim; i++) {
     const v = Math.random() * 2 - 1;
@@ -104,9 +104,9 @@ async function runCacheBenchmark() {
 
 function runScalingBenchmark() {
   const sizes = [1000, 10000, 100000];
-  const dim = 16;
+  const dim = 768;
   const k = 10;
-  const numQueries = 10;
+  const numQueries = 5;
   const results = [];
 
   for (const n of sizes) {

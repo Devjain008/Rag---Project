@@ -10,6 +10,7 @@ server/.env
 server/benchmark_results.json
 server/sample_document_16_pages.pdf
 server/data/
+server/experiments/.embed-cache.json
 
 # Python leftovers (old FastAPI backend — removed)
 __pycache__/

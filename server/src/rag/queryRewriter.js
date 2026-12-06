@@ -1,4 +1,5 @@
 import { GoogleGenerativeAI } from '@google/generative-ai';
+import { logger } from '../utils/logger.js';
 
 export function parseRewriteJson(rawText, fallbackQuestion) {
   if (!rawText || typeof rawText !== 'string') {
@@ -44,7 +45,7 @@ export function parseMultiQueryJson(rawText, baseQuery) {
 const PRONOUN_OR_FOLLOWUP_RE = /\b(it|its|they|them|their|this|that|these|those|he|she|his|her|above|previous|more about|what about|elaborate|explain further)\b/i;
 
 export async function rewriteFollowUpQuery(question, history = [], { apiKey = '', modelName = 'gemini-3.5-flash-lite' } = {}) {
-  const recentTurns = (history || []).slice(-6);
+  const recentTurns = (history || []).slice(-12);
   if (recentTurns.length === 0) {
     return { rewrittenQuery: question, wasRewritten: false };
   }
@@ -88,8 +89,9 @@ ${question}`;
 
     const res = await model.generateContent(prompt);
     return parseRewriteJson(res.response.text(), question);
-  } catch {
-    return { rewrittenQuery: question, wasRewritten: false };
+  } catch (err) {
+    logger.warn({ err: err.message }, 'Query rewrite failed; using original query');
+    return { rewrittenQuery: question, wasRewritten: false, degraded: true, degradedReason: `rewrite_fallback: ${err.message}` };
   }
 }
 
@@ -109,7 +111,11 @@ Return ONLY JSON: {"queries": ["...", "..."]}
 QUERY: ${query}`;
     const res = await model.generateContent(prompt);
     return parseMultiQueryJson(res.response.text(), query);
-  } catch {
-    return [query];
+  } catch (err) {
+    logger.warn({ err: err.message }, 'Multi-query expansion failed; using single query');
+    const fallback = [query];
+    fallback.degraded = true;
+    fallback.degradedReason = `multiquery_fallback: ${err.message}`;
+    return fallback;
   }
 }

@@ -1,18 +1,9 @@
 import mongoose from 'mongoose';
-import { dbState, getFallbackStore, saveFallbackStore } from '../db/connection.js';
-
-const ChunkSchema = new mongoose.Schema({
-  chunkId: { type: String, required: true },
-  content: { type: String, required: true },
-  chunkIndex: { type: Number, required: true },
-  page: { type: Number, default: 1 },
-  charCount: { type: Number, default: 0 },
-  embedding: { type: [Number], required: true },
-  metadata: { type: mongoose.Schema.Types.Mixed, default: {} }
-}, { _id: false });
+import { dbState, getFallbackStore, scheduleSave } from '../db/connection.js';
 
 const DocumentSchema = new mongoose.Schema({
   documentId: { type: String, required: true, unique: true, index: true },
+  ownerId: { type: String, default: 'default', index: true },
   filename: { type: String, required: true },
   documentType: { type: String, enum: ['pdf', 'text', 'url'], default: 'text' },
   sourceUrl: { type: String, default: null },
@@ -20,8 +11,9 @@ const DocumentSchema = new mongoose.Schema({
   numPages: { type: Number, default: 1 },
   charCount: { type: Number, default: 0 },
   numChunks: { type: Number, default: 0 },
+  embeddingModel: { type: String, default: 'gemini-embedding-001' },
+  embeddingDim: { type: Number, default: 768 },
   ingestionMetrics: { type: mongoose.Schema.Types.Mixed, default: {} },
-  chunks: [ChunkSchema],
   createdAt: { type: Date, default: Date.now }
 });
 
@@ -30,6 +22,7 @@ const MongooseDocument = mongoose.models.Document || mongoose.model('Document', 
 export const DocumentModel = {
   async create(data) {
     const doc = {
+      ownerId: 'default',
       ...data,
       createdAt: data.createdAt || new Date()
     };
@@ -39,7 +32,7 @@ export const DocumentModel = {
     }
     const store = getFallbackStore();
     store.documents.push(doc);
-    saveFallbackStore();
+    scheduleSave('documents');
     return doc;
   },
 
@@ -48,14 +41,16 @@ export const DocumentModel = {
       return MongooseDocument.findOne(query).lean();
     }
     const store = getFallbackStore();
-    return store.documents.find(doc =>
-      Object.entries(query).every(([k, v]) => doc[k] === v)
-    ) || null;
+    return (
+      store.documents.find(doc =>
+        Object.entries(query).every(([k, v]) => doc[k] === v)
+      ) || null
+    );
   },
 
-  async find(query = {}) {
+  async find(query = {}, projection = null) {
     if (dbState.mode === 'mongodb') {
-      return MongooseDocument.find(query).lean();
+      return MongooseDocument.find(query, projection).lean();
     }
     const store = getFallbackStore();
     if (!query || Object.keys(query).length === 0) {
@@ -78,18 +73,19 @@ export const DocumentModel = {
     }
     const store = getFallbackStore();
     const before = store.documents.length;
-    store.documents = store.documents.filter(doc =>
-      !Object.entries(query).every(([k, v]) => doc[k] === v)
+    store.documents = store.documents.filter(
+      doc => !Object.entries(query).every(([k, v]) => doc[k] === v)
     );
     const deletedCount = before - store.documents.length;
-    if (deletedCount > 0) saveFallbackStore();
+    if (deletedCount > 0) scheduleSave('documents');
     return { deletedCount };
   },
 
-  async countDocuments() {
+  async countDocuments(query = {}) {
     if (dbState.mode === 'mongodb') {
-      return MongooseDocument.countDocuments();
+      return MongooseDocument.countDocuments(query);
     }
-    return getFallbackStore().documents.length;
+    const list = await this.find(query);
+    return list.length;
   }
 };

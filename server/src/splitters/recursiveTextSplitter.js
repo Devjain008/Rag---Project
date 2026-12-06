@@ -1,9 +1,33 @@
 import crypto from 'crypto';
 
+/**
+ * Extract sentence/word-boundary-aligned overlap from the end of a chunk
+ * so overlap never starts mid-word.
+ */
+export function extractBoundaryOverlap(prevText, targetOverlap) {
+  if (!prevText || targetOverlap <= 0) return '';
+  if (prevText.length <= targetOverlap) return prevText.trim();
+
+  const window = prevText.slice(-targetOverlap);
+  // Prefer starting after a sentence boundary inside the window
+  const sentIdx = window.search(/[.!?]\s+/);
+  if (sentIdx >= 0 && sentIdx < window.length - 10) {
+    return window.slice(sentIdx + 2).trim();
+  }
+  // Otherwise start at the next word boundary
+  const spaceIdx = window.indexOf(' ');
+  if (spaceIdx >= 0 && spaceIdx < window.length - 5) {
+    return window.slice(spaceIdx + 1).trim();
+  }
+  return window.trim();
+}
+
 export class RecursiveCharacterTextSplitter {
   constructor({
     chunkSize = 500,
     chunkOverlap = 50,
+    mergeSmallTail = true,
+    minTailChars = 120,
     separators = ['\n\n', '\n', '. ', ' ', '']
   } = {}) {
     if (chunkSize < 50 || chunkSize > 8000) {
@@ -14,6 +38,8 @@ export class RecursiveCharacterTextSplitter {
     }
     this.chunkSize = chunkSize;
     this.chunkOverlap = chunkOverlap;
+    this.mergeSmallTail = mergeSmallTail;
+    this.minTailChars = Math.min(minTailChars, Math.floor(chunkSize * 0.35));
     this.separators = separators;
   }
 
@@ -50,7 +76,17 @@ export class RecursiveCharacterTextSplitter {
       pieces = nextPieces;
     }
 
-    return pieces.filter(Boolean);
+    const filtered = pieces.filter(Boolean);
+    if (
+      this.mergeSmallTail &&
+      filtered.length >= 2 &&
+      filtered[filtered.length - 1].length < this.minTailChars &&
+      filtered[filtered.length - 2].length + filtered[filtered.length - 1].length + 1 <= this.chunkSize * 1.25
+    ) {
+      const tail = filtered.pop();
+      filtered[filtered.length - 1] = `${filtered[filtered.length - 1]} ${tail}`.trim();
+    }
+    return filtered;
   }
 
   splitText(text, baseMetadata = {}) {
@@ -59,9 +95,8 @@ export class RecursiveCharacterTextSplitter {
     for (let i = 0; i < pieces.length; i++) {
       let content = pieces[i];
       if (this.chunkOverlap > 0 && i > 0) {
-        const prev = pieces[i - 1];
-        const overlapSlice = prev.slice(-this.chunkOverlap);
-        content = overlapSlice + ' ' + content;
+        const overlapSlice = extractBoundaryOverlap(pieces[i - 1], this.chunkOverlap);
+        if (overlapSlice) content = `${overlapSlice} ${content}`;
       }
 
       chunks.push({
@@ -83,9 +118,6 @@ export class RecursiveCharacterTextSplitter {
     return chunks;
   }
 
-  /**
-   * Split an array of { pageNumber, text } preserving exact page metadata per chunk.
-   */
   splitPages(pages, baseMetadata = {}) {
     if (!Array.isArray(pages) || pages.length === 0) return [];
     const allChunks = [];
@@ -98,8 +130,8 @@ export class RecursiveCharacterTextSplitter {
       for (let i = 0; i < pieces.length; i++) {
         let content = pieces[i];
         if (this.chunkOverlap > 0 && i > 0) {
-          const prev = pieces[i - 1];
-          content = prev.slice(-this.chunkOverlap) + ' ' + content;
+          const overlapSlice = extractBoundaryOverlap(pieces[i - 1], this.chunkOverlap);
+          if (overlapSlice) content = `${overlapSlice} ${content}`;
         }
         const trimmed = content.trim();
         allChunks.push({

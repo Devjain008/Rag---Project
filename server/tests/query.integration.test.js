@@ -15,10 +15,12 @@ vi.mock('@google/generative-ai', () => ({
 import { createApp } from '../src/app.js';
 import { connectDatabase } from '../src/db/connection.js';
 import { vectorStore } from '../src/vectorstore/index.js';
+import { installGeminiFetchMock } from './fixtures/mockGeminiFetch.js';
 
 let app;
 
 beforeAll(async () => {
+  installGeminiFetchMock();
   process.env.GEMINI_API_KEY = 'test-gemini-key';
   await connectDatabase();
   await vectorStore.initFromDatabase();

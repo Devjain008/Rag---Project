@@ -7,46 +7,91 @@ import { logger } from '../utils/logger.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DATA_DIR = path.resolve(__dirname, '../../data');
-const FALLBACK_STORE_PATH = path.join(DATA_DIR, 'store.json');
+
+const FILES = {
+  documents: path.join(DATA_DIR, 'documents.json'),
+  chunks: path.join(DATA_DIR, 'chunks.json'),
+  chatHistories: path.join(DATA_DIR, 'chat_history.json'),
+  feedbacks: path.join(DATA_DIR, 'feedback.json')
+};
 
 export const dbState = {
-  mode: 'memory-disk', // 'mongodb' | 'memory-disk'
+  mode: 'json-file', // 'mongodb' | 'json-file'
   connected: false
 };
 
 const fallbackData = {
   documents: [],
+  chunks: [],
   chatHistories: [],
   feedbacks: []
 };
 
+const pendingTimers = new Map();
+const dirtyKeys = new Set();
+
+function ensureDataDir() {
+  if (!fs.existsSync(DATA_DIR)) {
+    fs.mkdirSync(DATA_DIR, { recursive: true });
+  }
+}
+
 export function loadFallbackStore() {
-  try {
-    if (!fs.existsSync(DATA_DIR)) {
-      fs.mkdirSync(DATA_DIR, { recursive: true });
+  ensureDataDir();
+  for (const [key, filePath] of Object.entries(FILES)) {
+    try {
+      if (fs.existsSync(filePath)) {
+        const raw = fs.readFileSync(filePath, 'utf-8');
+        const parsed = JSON.parse(raw);
+        fallbackData[key] = Array.isArray(parsed) ? parsed : [];
+      } else {
+        fallbackData[key] = [];
+      }
+    } catch (err) {
+      logger.warn({ key, err: err.message }, 'Failed to read JSON store file; starting empty');
+      fallbackData[key] = [];
     }
-    if (fs.existsSync(FALLBACK_STORE_PATH)) {
-      const raw = fs.readFileSync(FALLBACK_STORE_PATH, 'utf-8');
-      const parsed = JSON.parse(raw);
-      fallbackData.documents = Array.isArray(parsed.documents) ? parsed.documents : [];
-      fallbackData.chatHistories = Array.isArray(parsed.chatHistories) ? parsed.chatHistories : [];
-      fallbackData.feedbacks = Array.isArray(parsed.feedbacks) ? parsed.feedbacks : [];
-    }
-  } catch (err) {
-    logger.warn({ err: err.message }, 'Failed to read fallback JSON store; starting fresh');
   }
   return fallbackData;
 }
 
-export function saveFallbackStore() {
-  try {
-    if (!fs.existsSync(DATA_DIR)) {
-      fs.mkdirSync(DATA_DIR, { recursive: true });
-    }
-    fs.writeFileSync(FALLBACK_STORE_PATH, JSON.stringify(fallbackData, null, 2));
-  } catch (err) {
-    logger.warn({ err: err.message }, 'Failed to persist fallback JSON store');
+async function writeAtomicJson(filePath, data) {
+  ensureDataDir();
+  const tmpPath = `${filePath}.${process.pid}.${Date.now()}.tmp`;
+  await fs.promises.writeFile(tmpPath, JSON.stringify(data));
+  await fs.promises.rename(tmpPath, filePath);
+}
+
+/**
+ * Debounced (500ms) atomic async write for a single collection key.
+ * Never pretty-prints and never rewrites chunks/embeddings when chat_history changes.
+ */
+export function scheduleSave(key) {
+  if (!FILES[key]) return;
+  dirtyKeys.add(key);
+  if (pendingTimers.has(key)) {
+    clearTimeout(pendingTimers.get(key));
   }
+  const timer = setTimeout(() => {
+    pendingTimers.delete(key);
+    dirtyKeys.delete(key);
+    writeAtomicJson(FILES[key], fallbackData[key]).catch(err => {
+      logger.warn({ key, err: err.message }, 'Failed to persist JSON store');
+    });
+  }, 500);
+  if (typeof timer.unref === 'function') timer.unref();
+  pendingTimers.set(key, timer);
+}
+
+export async function flushStore() {
+  for (const [key, timer] of pendingTimers.entries()) {
+    clearTimeout(timer);
+    pendingTimers.delete(key);
+    dirtyKeys.add(key);
+  }
+  const keys = Array.from(dirtyKeys);
+  dirtyKeys.clear();
+  await Promise.all(keys.map(k => writeAtomicJson(FILES[k], fallbackData[k])));
 }
 
 export function getFallbackStore() {
@@ -54,7 +99,7 @@ export function getFallbackStore() {
 }
 
 export async function connectDatabase() {
-  const uri = env.MONGODB_URI;
+  const uri = process.env.MONGODB_URI || env.MONGODB_URI;
   if (uri) {
     try {
       await mongoose.connect(uri, { serverSelectionTimeoutMS: 5000 });
@@ -63,13 +108,16 @@ export async function connectDatabase() {
       logger.info({ mode: 'mongodb' }, 'Connected to MongoDB');
       return dbState;
     } catch (err) {
-      logger.warn({ err: err.message }, 'MongoDB connection failed; falling back to disk-persisted JSON store');
+      logger.warn({ err: err.message }, 'MongoDB connection failed; falling back to JSON store');
     }
   }
 
   loadFallbackStore();
-  dbState.mode = 'memory-disk';
+  dbState.mode = 'json-file';
   dbState.connected = true;
-  logger.info({ mode: 'memory-disk', docsLoaded: fallbackData.documents.length }, 'Using disk-persisted JSON store');
+  logger.info(
+    { mode: 'json-file', docsLoaded: fallbackData.documents.length, chunksLoaded: fallbackData.chunks.length },
+    'Using debounced atomic JSON store'
+  );
   return dbState;
 }

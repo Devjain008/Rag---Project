@@ -38,6 +38,8 @@ import { createApp } from '../src/app.js';
 import { connectDatabase } from '../src/db/connection.js';
 import { vectorStore } from '../src/vectorstore/index.js';
 import { DocumentModel } from '../src/models/Document.js';
+import { ChunkModel } from '../src/models/Chunk.js';
+import { installGeminiFetchMock } from './fixtures/mockGeminiFetch.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const FIXTURE_PDF = path.join(__dirname, 'fixtures/OS_Lab_Manual_Test.pdf');
@@ -45,6 +47,7 @@ const FIXTURE_PDF = path.join(__dirname, 'fixtures/OS_Lab_Manual_Test.pdf');
 let app;
 
 beforeAll(async () => {
+  installGeminiFetchMock();
   if (!fs.existsSync(FIXTURE_PDF)) {
     await buildFixturePdf(FIXTURE_PDF);
   }
@@ -59,6 +62,7 @@ afterEach(async () => {
   const docs = await DocumentModel.find({});
   for (const d of docs) {
     await DocumentModel.deleteOne({ documentId: d.documentId });
+    await ChunkModel.deleteByDocumentId(d.documentId);
     vectorStore.removeDocument(d.documentId);
   }
 });

@@ -1,5 +1,6 @@
 import express from 'express';
 import multer from 'multer';
+import rateLimit from 'express-rate-limit';
 import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
@@ -12,13 +13,14 @@ import { GeminiEmbeddings } from '../embeddings/index.js';
 import { vectorStore } from '../vectorstore/index.js';
 import { RAGStateGraph, DocumentSummarizer } from '../rag/index.js';
 import { DocumentModel } from '../models/Document.js';
+import { ChunkModel } from '../models/Chunk.js';
 import { ChatHistoryModel } from '../models/ChatHistory.js';
 import { FeedbackModel } from '../models/Feedback.js';
 import { AppError, asyncHandler } from '../middleware/errorHandler.js';
 import { env } from '../config/env.js';
 import { dbState } from '../db/connection.js';
 import { getRuntimeSettings, updateRuntimeSettings } from '../config/runtimeConfig.js';
-import { getTraceById, listTraces } from '../observability/traceStore.js';
+import { getTraceById, listTraces, getTraceTimingStats } from '../observability/traceStore.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const EVAL_RESULTS_PATH = path.resolve(__dirname, '../../eval/results.json');
@@ -56,6 +58,56 @@ const upload = multer({
   }
 });
 
+const queryLimiter = rateLimit({
+  windowMs: env.RATE_LIMIT_WINDOW_MS,
+  max: env.QUERY_RATE_LIMIT_MAX,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { ok: false, error: { code: 'RATE_LIMITED', message: 'Query rate limit exceeded. Try again shortly.' } }
+});
+
+const ingestLimiter = rateLimit({
+  windowMs: env.RATE_LIMIT_WINDOW_MS,
+  max: env.INGEST_RATE_LIMIT_MAX,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { ok: false, error: { code: 'RATE_LIMITED', message: 'Ingest rate limit exceeded. Try again shortly.' } }
+});
+
+function parseCookies(header = '') {
+  const out = {};
+  for (const part of String(header).split(';')) {
+    const idx = part.indexOf('=');
+    if (idx > 0) {
+      out[part.slice(0, idx).trim()] = decodeURIComponent(part.slice(idx + 1).trim());
+    }
+  }
+  return out;
+}
+
+function ownerIdMiddleware(req, _res, next) {
+  const headerOwner = typeof req.headers['x-owner-id'] === 'string' ? req.headers['x-owner-id'].trim() : '';
+  const cookies = parseCookies(req.headers.cookie || '');
+  const cookieOwner = cookies.docask_owner || '';
+  req.ownerId = headerOwner || cookieOwner || 'default';
+  next();
+}
+
+function requireAdminToken(req, _res, next) {
+  const configured = (env.ADMIN_TOKEN || '').trim();
+  const headerToken = typeof req.headers['x-admin-token'] === 'string' ? req.headers['x-admin-token'].trim() : '';
+  const authHeader = typeof req.headers.authorization === 'string' ? req.headers.authorization.trim() : '';
+  const bearerToken = authHeader.toLowerCase().startsWith('bearer ') ? authHeader.slice(7).trim() : '';
+  const provided = headerToken || bearerToken;
+
+  if (!configured || !provided || provided !== configured) {
+    return next(new AppError('Admin token required', 401, 'UNAUTHORIZED'));
+  }
+  return next();
+}
+
+router.use(ownerIdMiddleware);
+
 // Shared RAG singletons
 export const embeddings = new GeminiEmbeddings({ batchSize: env.EMBED_BATCH_SIZE });
 export const ragGraph = new RAGStateGraph();
@@ -88,7 +140,8 @@ const querySchema = z.object({
   fileTypes: z.array(z.string()).optional(),
   session_id: z.string().default('default'),
   stream: z.boolean().default(false),
-  runJudge: z.boolean().default(true),
+  runJudge: z.boolean().default(false),
+  includeFollowUps: z.boolean().default(false),
   useCache: z.boolean().default(true)
 });
 
@@ -114,128 +167,149 @@ function sha256(input) {
   return crypto.createHash('sha256').update(input).digest('hex');
 }
 
-function requireGeminiKey() {
-  const key = (process.env.GEMINI_API_KEY || '').trim();
+function getRequestGeminiKey(req) {
+  const headerKey = typeof req.headers['x-gemini-key'] === 'string' ? req.headers['x-gemini-key'].trim() : '';
+  const envKey = process.env.GEMINI_API_KEY !== undefined ? process.env.GEMINI_API_KEY : (env.GEMINI_API_KEY || '');
+  return headerKey || String(envKey).trim();
+}
+
+function requireGeminiKey(req) {
+  const key = getRequestGeminiKey(req);
   if (!key) {
     throw new AppError('Add your Gemini API key', 401, 'MISSING_API_KEY');
   }
-  embeddings.setApiKey(key);
   return key;
 }
 
-async function cleanupTempFile(file) {
-  if (file?.path) {
-    try {
-      await fs.promises.unlink(file.path);
-    } catch {
-      // Ignore cleanup errors
+async function assertEmbeddingCompatibility(ownerId, documentIds = null) {
+  const docs = await DocumentModel.find({ ownerId });
+  const scoped = Array.isArray(documentIds) && documentIds.length > 0
+    ? docs.filter(d => documentIds.includes(d.documentId))
+    : docs;
+
+  for (const doc of scoped) {
+    if (
+      (doc.embeddingModel && doc.embeddingModel !== embeddings.modelName) ||
+      (doc.embeddingDim && doc.embeddingDim !== env.GEMINI_EMBED_DIM)
+    ) {
+      throw new AppError(
+        `Document "${doc.filename}" was indexed with ${doc.embeddingModel || 'unknown'}/${doc.embeddingDim || 'unknown'}D, current is ${embeddings.modelName}/${env.GEMINI_EMBED_DIM}D: re-index required`,
+        409,
+        'REINDEX_REQUIRED'
+      );
     }
   }
 }
 
-async function processSingleUploadedFile(file, { chunkSize = 500, overlap = 50 } = {}) {
+async function processSingleUploadedFile(file, { chunkSize = 500, overlap = 50, ownerId = 'default', apiKey = '' } = {}) {
   const started = Date.now();
-  try {
-    if (!file || !file.buffer || file.buffer.length === 0) {
-      throw new AppError('Uploaded file is empty', 400, 'EMPTY_FILE');
-    }
-
-    const filename = file.originalname;
-    const isPdf = filename.toLowerCase().endsWith('.pdf');
-    const contentHash = sha256(file.buffer);
-
-    const existing = await DocumentModel.findOne({ contentHash });
-    if (existing) {
-      return {
-        status: 'duplicate',
-        document: existing,
-        ms: Date.now() - started
-      };
-    }
-
-    let pages = [];
-    let text = '';
-    let numPages = 1;
-
-    if (isPdf) {
-      const parsed = await PDFLoader.load(file.buffer, { filename });
-      text = parsed.text;
-      pages = parsed.pages;
-      numPages = parsed.numPages || 1;
-    } else {
-      const parsed = TextLoader.load(file.buffer, { filename });
-      text = parsed.text;
-      pages = [{ pageNumber: 1, text }];
-    }
-
-    if (!text || !text.trim()) {
-      throw new AppError(
-        'No readable text found in file (scanned or image-only PDFs are not supported)',
-        422,
-        'EMPTY_CONTENT'
-      );
-    }
-
-    const splitter = new RecursiveCharacterTextSplitter({ chunkSize, chunkOverlap: overlap });
-    const documentId = `doc_${crypto.randomUUID().slice(0, 10)}`;
-
-    const rawChunks = splitter.splitPages(pages, {
-      source: filename,
-      filename,
-      documentId,
-      isPdf,
-      numPages
-    });
-
-    const embedStart = Date.now();
-    const chunkVectors = await embeddings.embedDocuments(rawChunks.map(c => c.content));
-    const embeddingTimeMs = Date.now() - embedStart;
-
-    const chunks = rawChunks.map((c, i) => ({
-      chunkId: c.chunkId,
-      chunkIndex: c.chunkIndex,
-      page: c.page,
-      content: c.content,
-      charCount: c.charCount,
-      embedding: chunkVectors[i],
-      metadata: c.metadata
-    }));
-
-    const totalIngestTimeMs = Date.now() - started;
-    const metrics = {
-      pages: numPages,
-      chunksCreated: chunks.length,
-      embeddingTimeMs,
-      totalIngestTimeMs
-    };
-
-    const docRecord = await DocumentModel.create({
-      documentId,
-      filename,
-      documentType: isPdf ? 'pdf' : 'text',
-      contentHash,
-      numPages,
-      charCount: text.length,
-      numChunks: chunks.length,
-      ingestionMetrics: metrics,
-      chunks
-    });
-
-    vectorStore.indexDocument(docRecord);
-
-    return {
-      status: 'indexed',
-      document: docRecord,
-      metrics,
-      ms: totalIngestTimeMs
-    };
-  } finally {
-    await cleanupTempFile(file);
+  if (!file || !file.buffer || file.buffer.length === 0) {
+    throw new AppError('Uploaded file is empty', 400, 'EMPTY_FILE');
   }
+
+  const filename = file.originalname;
+  const isPdf = filename.toLowerCase().endsWith('.pdf');
+  const contentHash = sha256(file.buffer);
+
+  const existing = await DocumentModel.findOne({ contentHash, ownerId });
+  if (existing) {
+    return {
+      status: 'duplicate',
+      document: existing,
+      ms: Date.now() - started
+    };
+  }
+
+  let pages = [];
+  let text = '';
+  let numPages = 1;
+
+  if (isPdf) {
+    const parsed = await PDFLoader.load(file.buffer, { filename });
+    text = parsed.text;
+    pages = parsed.pages;
+    numPages = parsed.numPages || 1;
+  } else {
+    const parsed = TextLoader.load(file.buffer, { filename });
+    text = parsed.text;
+    pages = [{ pageNumber: 1, text }];
+  }
+
+  if (!text || !text.trim()) {
+    throw new AppError(
+      'No readable text found in file (scanned or image-only PDFs are not supported; run OCR before upload)',
+      422,
+      'EMPTY_CONTENT'
+    );
+  }
+
+  const splitter = new RecursiveCharacterTextSplitter({ chunkSize, chunkOverlap: overlap });
+  const documentId = `doc_${crypto.randomUUID().slice(0, 10)}`;
+
+  const rawChunks = splitter.splitPages(pages, {
+    source: filename,
+    filename,
+    documentId,
+    isPdf,
+    numPages
+  });
+
+  const embedStart = Date.now();
+  const chunkVectors = await embeddings.embedDocuments(rawChunks.map(c => c.content), { apiKeyOverride: apiKey });
+  const embeddingTimeMs = Date.now() - embedStart;
+
+  const chunkRows = rawChunks.map((c, i) => ({
+    chunkId: c.chunkId,
+    documentId,
+    ownerId,
+    chunkIndex: c.chunkIndex,
+    page: c.page,
+    section: c.metadata?.section || 'general',
+    type: c.metadata?.type || (isPdf ? 'pdf' : 'text'),
+    content: c.content,
+    charCount: c.charCount,
+    embedding: chunkVectors[i],
+    embeddingModel: embeddings.modelName,
+    embeddingDim: env.GEMINI_EMBED_DIM,
+    metadata: c.metadata
+  }));
+
+  const totalIngestTimeMs = Date.now() - started;
+  const metrics = {
+    pages: numPages,
+    chunksCreated: chunkRows.length,
+    embeddingTimeMs,
+    totalIngestTimeMs
+  };
+
+  const docRecord = await DocumentModel.create({
+    documentId,
+    ownerId,
+    filename,
+    documentType: isPdf ? 'pdf' : 'text',
+    contentHash,
+    numPages,
+    charCount: text.length,
+    numChunks: chunkRows.length,
+    embeddingModel: embeddings.modelName,
+    embeddingDim: env.GEMINI_EMBED_DIM,
+    ingestionMetrics: metrics
+  });
+
+  await ChunkModel.insertMany(chunkRows);
+  vectorStore.indexDocument({ ...docRecord, chunks: chunkRows });
+
+  return {
+    status: 'indexed',
+    document: docRecord,
+    chunks: chunkRows,
+    metrics,
+    ms: totalIngestTimeMs
+  };
 }
 
 const handleSingleFileIngest = asyncHandler(async (req, res) => {
-  requireGeminiKey();
+  const apiKey = requireGeminiKey(req);
   if (!req.file) {
     throw new AppError('No file uploaded (field name must be "file")', 400, 'NO_FILE');
   }
@@ -246,7 +320,12 @@ const handleSingleFileIngest = asyncHandler(async (req, res) => {
     throw new AppError('chunkOverlap must be less than chunkSize', 400, 'INVALID_SPLITTER_PARAMS');
   }
 
-  const outcome = await processSingleUploadedFile(req.file, { chunkSize, overlap });
+  const outcome = await processSingleUploadedFile(req.file, {
+    chunkSize,
+    overlap,
+    ownerId: req.ownerId,
+    apiKey
+  });
   if (outcome.status === 'duplicate') {
     throw new AppError(
       `Duplicate document detected: "${outcome.document.filename}" has identical content`,
@@ -266,9 +345,11 @@ const handleSingleFileIngest = asyncHandler(async (req, res) => {
       num_pages: doc.numPages,
       num_chunks: doc.numChunks,
       chunks: doc.numChunks,
+      embedding_model: doc.embeddingModel,
+      embedding_dim: doc.embeddingDim,
       file_size_kb: Number((req.file.size / 1024).toFixed(2)),
       metrics: outcome.metrics,
-      chunks_overview: (doc.chunks || []).slice(0, 8).map(c => ({
+      chunks_overview: (outcome.chunks || []).slice(0, 8).map(c => ({
         chunk_id: c.chunkId,
         index: c.chunkIndex,
         page: c.page,
@@ -280,7 +361,7 @@ const handleSingleFileIngest = asyncHandler(async (req, res) => {
 });
 
 const handleMultiFileIngest = asyncHandler(async (req, res) => {
-  requireGeminiKey();
+  const apiKey = requireGeminiKey(req);
   const files = req.files;
   if (!Array.isArray(files) || files.length === 0) {
     throw new AppError('No files uploaded (field name must be "files")', 400, 'NO_FILES');
@@ -300,7 +381,12 @@ const handleMultiFileIngest = asyncHandler(async (req, res) => {
   for (const file of files) {
     const fileStart = Date.now();
     try {
-      const outcome = await processSingleUploadedFile(file, { chunkSize, overlap });
+      const outcome = await processSingleUploadedFile(file, {
+        chunkSize,
+        overlap,
+        ownerId: req.ownerId,
+        apiKey
+      });
       if (outcome.status === 'duplicate') {
         duplicate++;
         results.push({
@@ -350,7 +436,7 @@ const handleMultiFileIngest = asyncHandler(async (req, res) => {
 });
 
 const handleUrlOrTextIngest = asyncHandler(async (req, res) => {
-  requireGeminiKey();
+  const apiKey = requireGeminiKey(req);
   const ingestStart = Date.now();
   const parsedBody = ingestUrlSchema.parse(req.body);
   if (parsedBody.overlap >= parsedBody.chunkSize) {
@@ -378,7 +464,7 @@ const handleUrlOrTextIngest = asyncHandler(async (req, res) => {
   }
 
   const contentHash = sha256(text);
-  const existing = await DocumentModel.findOne({ contentHash });
+  const existing = await DocumentModel.findOne({ contentHash, ownerId: req.ownerId });
   if (existing) {
     throw new AppError(
       `Duplicate content detected: matches "${existing.filename}"`,
@@ -403,41 +489,50 @@ const handleUrlOrTextIngest = asyncHandler(async (req, res) => {
   });
 
   const embedStart = Date.now();
-  const chunkVectors = await embeddings.embedDocuments(rawChunks.map(c => c.content));
+  const chunkVectors = await embeddings.embedDocuments(rawChunks.map(c => c.content), { apiKeyOverride: apiKey });
   const embeddingTimeMs = Date.now() - embedStart;
 
-  const chunks = rawChunks.map((c, i) => ({
+  const chunkRows = rawChunks.map((c, i) => ({
     chunkId: c.chunkId,
+    documentId,
+    ownerId: req.ownerId,
     chunkIndex: c.chunkIndex,
     page: c.page,
+    section: c.metadata?.section || 'general',
+    type: c.metadata?.type || docType,
     content: c.content,
     charCount: c.charCount,
     embedding: chunkVectors[i],
+    embeddingModel: embeddings.modelName,
+    embeddingDim: env.GEMINI_EMBED_DIM,
     metadata: c.metadata
   }));
 
   const totalIngestTimeMs = Date.now() - ingestStart;
   const metrics = {
     pages: 1,
-    chunksCreated: chunks.length,
+    chunksCreated: chunkRows.length,
     embeddingTimeMs,
     totalIngestTimeMs
   };
 
   const docRecord = await DocumentModel.create({
     documentId,
+    ownerId: req.ownerId,
     filename,
     documentType: docType,
     sourceUrl: url,
     contentHash,
     numPages: 1,
     charCount: text.length,
-    numChunks: chunks.length,
-    ingestionMetrics: metrics,
-    chunks
+    numChunks: chunkRows.length,
+    embeddingModel: embeddings.modelName,
+    embeddingDim: env.GEMINI_EMBED_DIM,
+    ingestionMetrics: metrics
   });
 
-  vectorStore.indexDocument(docRecord);
+  await ChunkModel.insertMany(chunkRows);
+  vectorStore.indexDocument({ ...docRecord, chunks: chunkRows });
 
   res.status(201).json({
     ok: true,
@@ -446,23 +541,25 @@ const handleUrlOrTextIngest = asyncHandler(async (req, res) => {
       filename,
       document_type: docType,
       num_pages: 1,
-      num_chunks: chunks.length,
-      chunks: chunks.length,
+      num_chunks: chunkRows.length,
+      chunks: chunkRows.length,
+      embedding_model: docRecord.embeddingModel,
+      embedding_dim: docRecord.embeddingDim,
       metrics
     }
   });
 });
 
 // Upload & Ingest routes
-router.post('/ingest/file', upload.single('file'), handleSingleFileIngest);
-router.post('/upload/file', upload.single('file'), handleSingleFileIngest);
-router.post('/ingest/files', upload.array('files', env.MAX_FILES_PER_BATCH), handleMultiFileIngest);
-router.post('/ingest/url', handleUrlOrTextIngest);
-router.post('/upload/text', handleUrlOrTextIngest);
+router.post('/ingest/file', ingestLimiter, upload.single('file'), handleSingleFileIngest);
+router.post('/upload/file', ingestLimiter, upload.single('file'), handleSingleFileIngest);
+router.post('/ingest/files', ingestLimiter, upload.array('files', env.MAX_FILES_PER_BATCH), handleMultiFileIngest);
+router.post('/ingest/url', ingestLimiter, handleUrlOrTextIngest);
+router.post('/upload/text', ingestLimiter, handleUrlOrTextIngest);
 
 // Query endpoint (JSON or SSE stream)
-router.post('/query', asyncHandler(async (req, res) => {
-  requireGeminiKey();
+router.post('/query', queryLimiter, asyncHandler(async (req, res) => {
+  const apiKey = requireGeminiKey(req);
   const params = querySchema.parse(req.body);
   const defaults = getRuntimeSettings();
   const topK = params.topK ?? params.top_k ?? defaults.topK;
@@ -478,12 +575,16 @@ router.post('/query', asyncHandler(async (req, res) => {
         ? [params.document_id]
         : null;
 
-  const existingHistory = await ChatHistoryModel.findOne({ sessionId: params.session_id });
-  const history = (existingHistory?.messages || []).slice(-6);
+  await assertEmbeddingCompatibility(req.ownerId, documentIds);
+
+  const existingHistory = await ChatHistoryModel.findOne({ sessionId: params.session_id, ownerId: req.ownerId });
+  const history = (existingHistory?.messages || []).slice(-12);
 
   const execInput = {
     question: params.question,
     history,
+    ownerId: req.ownerId,
+    apiKey,
     mode,
     fusionMethod,
     alpha,
@@ -498,6 +599,7 @@ router.post('/query', asyncHandler(async (req, res) => {
     pageMax: params.pageMax ?? null,
     fileTypes: params.fileTypes || null,
     runJudge: params.runJudge,
+    includeFollowUps: params.includeFollowUps,
     useCache: params.useCache
   };
 
@@ -507,19 +609,32 @@ router.post('/query', asyncHandler(async (req, res) => {
     res.setHeader('Connection', 'keep-alive');
     res.flushHeaders?.();
 
+    const abortController = new AbortController();
+    req.on('close', () => abortController.abort());
+
     const sendEvent = (event, data) => {
-      res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+      if (!abortController.signal.aborted) {
+        res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+      }
     };
 
     try {
       const result = await ragGraph.execute({
         ...execInput,
-        onToken: token => sendEvent('token', { token })
+        abortSignal: abortController.signal,
+        onToken: token => sendEvent('token', { token }),
+        onReplace: newAnswer => sendEvent('replace', { answer: newAnswer, reason: 'revised after verification' })
       });
 
       const messageId = `msg_${crypto.randomUUID().slice(0, 10)}`;
+      const sourceRefs = (result.retrievedChunks || []).map(c => ({
+        chunkId: c.chunkId,
+        file: c.file,
+        page: c.page
+      }));
+
       await ChatHistoryModel.findOneAndUpdate(
-        { sessionId: params.session_id },
+        { sessionId: params.session_id, ownerId: req.ownerId },
         {
           $push: {
             messages: [
@@ -528,9 +643,7 @@ router.post('/query', asyncHandler(async (req, res) => {
                 messageId,
                 role: 'assistant',
                 content: result.answer,
-                sources: result.retrievedChunks,
-                metrics: result.metrics,
-                executionLog: result.executionLog
+                sourceRefs
               }
             ]
           }
@@ -542,6 +655,10 @@ router.post('/query', asyncHandler(async (req, res) => {
         traceId: result.traceId,
         cached: result.cached,
         latencySavedMs: result.latencySavedMs,
+        degraded: result.degraded,
+        degradedReasons: result.degradedReasons,
+        replacedAfterStream: result.replacedAfterStream,
+        citations: result.citations,
         question: result.question,
         rewrittenQuery: result.rewrittenQuery,
         wasRewritten: result.wasRewritten,
@@ -564,8 +681,14 @@ router.post('/query', asyncHandler(async (req, res) => {
   const result = await ragGraph.execute(execInput);
 
   const messageId = `msg_${crypto.randomUUID().slice(0, 10)}`;
+  const sourceRefs = (result.retrievedChunks || []).map(c => ({
+    chunkId: c.chunkId,
+    file: c.file,
+    page: c.page
+  }));
+
   await ChatHistoryModel.findOneAndUpdate(
-    { sessionId: params.session_id },
+    { sessionId: params.session_id, ownerId: req.ownerId },
     {
       $push: {
         messages: [
@@ -574,9 +697,7 @@ router.post('/query', asyncHandler(async (req, res) => {
             messageId,
             role: 'assistant',
             content: result.answer,
-            sources: result.retrievedChunks,
-            metrics: result.metrics,
-            executionLog: result.executionLog
+            sourceRefs
           }
         ]
       }
@@ -590,6 +711,9 @@ router.post('/query', asyncHandler(async (req, res) => {
       traceId: result.traceId,
       cached: result.cached,
       latencySavedMs: result.latencySavedMs,
+      degraded: result.degraded,
+      degradedReasons: result.degradedReasons,
+      citations: result.citations,
       question: result.question,
       rewrittenQuery: result.rewrittenQuery,
       wasRewritten: result.wasRewritten,
@@ -608,15 +732,18 @@ router.post('/query', asyncHandler(async (req, res) => {
 }));
 
 // Compare all 3 modes
-router.post('/compare', asyncHandler(async (req, res) => {
-  requireGeminiKey();
+router.post('/compare', queryLimiter, asyncHandler(async (req, res) => {
+  const apiKey = requireGeminiKey(req);
   const params = compareSchema.parse(req.body);
+  await assertEmbeddingCompatibility(req.ownerId, params.documentIds || null);
   const modes = ['semantic', 'keyword', 'hybrid'];
 
   const results = await Promise.all(
     modes.map(mode =>
       ragGraph.execute({
         question: params.question,
+        ownerId: req.ownerId,
+        apiKey,
         mode,
         fusionMethod: params.fusionMethod,
         alpha: params.alpha,
@@ -641,32 +768,34 @@ router.post('/compare', asyncHandler(async (req, res) => {
   });
 }));
 
-// Summarize document
-router.post('/summarize/:documentId', asyncHandler(async (req, res) => {
-  requireGeminiKey();
+// Summarize document (map-reduce over all chunks)
+router.post('/summarize/:documentId', queryLimiter, asyncHandler(async (req, res) => {
+  const apiKey = requireGeminiKey(req);
   const { documentId } = req.params;
-  const doc = await DocumentModel.findOne({ documentId });
+  const doc = await DocumentModel.findOne({ documentId, ownerId: req.ownerId });
   if (!doc) {
     throw new AppError('Document not found', 404, 'DOCUMENT_NOT_FOUND');
   }
-  const fullText = (doc.chunks || []).map(c => c.content).join('\n\n');
-  const summaryResult = await summarizer.summarize(fullText, doc.filename);
+  const chunks = await ChunkModel.findByQuery({ documentId, ownerId: req.ownerId });
+  const summaryResult = await summarizer.summarize(chunks, doc.filename, { apiKey });
   res.json({
     ok: true,
     data: {
       document_id: documentId,
       filename: doc.filename,
       summary: summaryResult.summary,
+      section_summaries: summaryResult.sectionSummaries,
+      sections_processed: summaryResult.sectionsProcessed,
       word_count: summaryResult.wordCount,
-      chunk_count: doc.numChunks || 0,
+      chunk_count: doc.numChunks || chunks.length,
       latency_ms: summaryResult.latencyMs
     }
   });
 }));
 
-// Documents list & delete
-router.get('/documents', asyncHandler(async (_req, res) => {
-  const docs = await DocumentModel.find({});
+// Documents list & delete (no embeddings loaded)
+router.get('/documents', asyncHandler(async (req, res) => {
+  const docs = await DocumentModel.find({ ownerId: req.ownerId });
   res.json({
     ok: true,
     data: {
@@ -676,6 +805,8 @@ router.get('/documents', asyncHandler(async (_req, res) => {
         document_type: d.documentType,
         num_pages: d.numPages || 1,
         chunk_count: d.numChunks,
+        embedding_model: d.embeddingModel || null,
+        embedding_dim: d.embeddingDim || null,
         ingestion_metrics: d.ingestionMetrics || null,
         uploaded_at: d.createdAt ? new Date(d.createdAt).toISOString() : new Date().toISOString()
       })),
@@ -686,10 +817,11 @@ router.get('/documents', asyncHandler(async (_req, res) => {
 
 router.delete('/documents/:documentId', asyncHandler(async (req, res) => {
   const { documentId } = req.params;
-  const result = await DocumentModel.deleteOne({ documentId });
+  const result = await DocumentModel.deleteOne({ documentId, ownerId: req.ownerId });
   if (result.deletedCount === 0) {
     throw new AppError(`Document ${documentId} not found`, 404, 'DOCUMENT_NOT_FOUND');
   }
+  await ChunkModel.deleteByDocumentId(documentId, req.ownerId);
   const removedIndexEntries = vectorStore.removeDocument(documentId);
   res.json({
     ok: true,
@@ -700,16 +832,16 @@ router.delete('/documents/:documentId', asyncHandler(async (req, res) => {
   });
 }));
 
-// Chat history & feedback
+// Chat history & feedback (scoped by ownerId)
 router.get('/chat-history/:sessionId?', asyncHandler(async (req, res) => {
   const sessionId = req.params.sessionId || 'default';
-  const history = await ChatHistoryModel.findOne({ sessionId });
+  const history = await ChatHistoryModel.findOne({ sessionId, ownerId: req.ownerId });
   res.json({ ok: true, data: history ? history.messages : [] });
 }));
 
 router.delete('/chat-history/:sessionId?', asyncHandler(async (req, res) => {
   const sessionId = req.params.sessionId || 'default';
-  await ChatHistoryModel.clearSession(sessionId);
+  await ChatHistoryModel.clearSession(sessionId, req.ownerId);
   res.json({ ok: true, data: { cleared: true, sessionId } });
 }));
 
@@ -717,6 +849,7 @@ router.post('/feedback', asyncHandler(async (req, res) => {
   const parsed = feedbackSchema.parse(req.body);
   const saved = await FeedbackModel.create({
     feedbackId: `fb_${crypto.randomUUID().slice(0, 10)}`,
+    ownerId: req.ownerId,
     ...parsed
   });
   res.status(201).json({ ok: true, data: { feedback: saved } });
@@ -731,7 +864,7 @@ router.get('/eval/results', asyncHandler(async (_req, res) => {
   res.json({ ok: true, data: { available: true, results: JSON.parse(raw) } });
 }));
 
-// Experiments / Ablation results & apply default config
+// Experiments / Ablation results & protected apply-config
 router.get('/experiments/results', asyncHandler(async (_req, res) => {
   if (!fs.existsSync(EXP_RESULTS_PATH)) {
     return res.json({ ok: true, data: { available: false, results: null } });
@@ -740,7 +873,7 @@ router.get('/experiments/results', asyncHandler(async (_req, res) => {
   res.json({ ok: true, data: { available: true, results: JSON.parse(raw) } });
 }));
 
-router.post('/experiments/apply-config', asyncHandler(async (req, res) => {
+router.post('/experiments/apply-config', requireAdminToken, asyncHandler(async (req, res) => {
   const { config } = req.body || {};
   if (!config || typeof config !== 'object') {
     throw new AppError('Config object is required', 400, 'INVALID_CONFIG');
@@ -749,7 +882,7 @@ router.post('/experiments/apply-config', asyncHandler(async (req, res) => {
   res.json({ ok: true, data: { settings: updated } });
 }));
 
-router.get('/benchmarks/results', asyncHandler(async (_req, res) => {
+router.get('/benchmarks/results', requireAdminToken, asyncHandler(async (_req, res) => {
   if (!fs.existsSync(BENCH_RESULTS_PATH)) {
     return res.json({ ok: true, data: { available: false, results: null } });
   }
@@ -761,50 +894,28 @@ router.get('/config/settings', (_req, res) => {
   res.json({ ok: true, data: { settings: getRuntimeSettings() } });
 });
 
-// Observability: Request Traces (last 200)
-router.get('/traces', (_req, res) => {
-  res.json({ ok: true, data: { traces: listTraces(50) } });
+// Observability: Request Traces (protected by ADMIN_TOKEN & scoped by ownerId)
+router.get('/traces', requireAdminToken, (req, res) => {
+  res.json({
+    ok: true,
+    data: {
+      traces: listTraces(50, req.ownerId),
+      timingStats: getTraceTimingStats(req.ownerId)
+    }
+  });
 });
 
-router.get('/traces/:id', asyncHandler(async (req, res) => {
-  const trace = getTraceById(req.params.id);
+router.get('/traces/:id', requireAdminToken, asyncHandler(async (req, res) => {
+  const trace = getTraceById(req.params.id, req.ownerId);
   if (!trace) {
     throw new AppError(`Trace ${req.params.id} not found`, 404, 'TRACE_NOT_FOUND');
   }
   res.json({ ok: true, data: { trace } });
 }));
 
-// API key config & live test
-router.post('/config/key', asyncHandler(async (req, res) => {
-  const { apiKey } = req.body || {};
-  if (!apiKey || typeof apiKey !== 'string' || !apiKey.trim()) {
-    throw new AppError('API key is required', 400, 'INVALID_KEY');
-  }
-  const cleanKey = apiKey.trim();
-  process.env.GEMINI_API_KEY = cleanKey;
-  embeddings.setApiKey(cleanKey);
-
-  try {
-    const envPath = path.resolve(__dirname, '../../.env');
-    fs.writeFileSync(
-      envPath,
-      `GEMINI_API_KEY=${cleanKey}\nGEMINI_MODEL=${env.GEMINI_MODEL}\nPORT=${env.PORT}\n`
-    );
-  } catch {
-    // Ignore read-only filesystem
-  }
-
-  res.json({
-    ok: true,
-    data: {
-      configured: true,
-      preview: `${cleanKey.slice(0, 6)}...${cleanKey.slice(-4)}`
-    }
-  });
-}));
-
-router.get('/config/key', (_req, res) => {
-  const key = (process.env.GEMINI_API_KEY || '').trim();
+// API key status & live test (per-request header x-gemini-key or server env; never mutates .env)
+router.get('/config/key', (req, res) => {
+  const key = getRequestGeminiKey(req);
   res.json({
     ok: true,
     data: {
@@ -815,7 +926,7 @@ router.get('/config/key', (_req, res) => {
 });
 
 router.post('/config/test', asyncHandler(async (req, res) => {
-  const key = (req.body?.apiKey || process.env.GEMINI_API_KEY || '').trim();
+  const key = (req.body?.apiKey || getRequestGeminiKey(req)).trim();
   if (!key) {
     throw new AppError('Add your Gemini API key', 401, 'MISSING_API_KEY');
   }
@@ -827,18 +938,20 @@ router.post('/config/test', asyncHandler(async (req, res) => {
 }));
 
 // Health
-router.get('/health', asyncHandler(async (_req, res) => {
-  const count = await DocumentModel.countDocuments();
+router.get('/health', asyncHandler(async (req, res) => {
+  const count = await DocumentModel.countDocuments({ ownerId: req.ownerId });
   res.json({
     ok: true,
     data: {
       status: 'healthy',
-      backend: 'Node.js + Express (MERN Stack RAG)',
+      backend: 'Node.js + Express + LangGraph (MERN Stack RAG)',
       database: dbState.mode,
+      vectorStore: env.VECTOR_STORE,
       indexedChunks: vectorStore.chunks.size,
       documentsCount: count,
       llm: env.GEMINI_MODEL,
       embeddingModel: env.GEMINI_EMBED_MODEL,
+      embeddingDim: env.GEMINI_EMBED_DIM,
       maxFileSizeMb: env.MAX_FILE_SIZE_MB,
       maxFilesPerBatch: env.MAX_FILES_PER_BATCH,
       timestamp: new Date().toISOString()

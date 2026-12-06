@@ -1,0 +1,178 @@
+%PDF-1.4
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R >>
+endobj
+2 0 obj
+<< /Type /Pages /Kids [4 0 R 6 0 R 8 0 R 10 0 R 12 0 R 14 0 R 16 0 R 18 0 R] /Count 8 >>
+endobj
+3 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>
+endobj
+4 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 3 0 R >> >> /Contents 5 0 R >>
+endobj
+5 0 obj
+<< /Length 312 >>
+stream
+BT
+/F1 12 Tf
+50 760 Td
+18 TL
+(OS Lab Manual | Page 1 of 8) Tj T*
+(Lab 1: Process Creation and fork\(\)) Tj T*
+(In POSIX operating systems, the fork\(\) system call creates a child process by) Tj T*
+(duplicating the calling process. The parent receives the child PID while the) Tj T*
+(child receives 0.) Tj T*
+ET
+endstream
+endobj
+6 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 3 0 R >> >> /Contents 7 0 R >>
+endobj
+7 0 obj
+<< /Length 350 >>
+stream
+BT
+/F1 12 Tf
+50 760 Td
+18 TL
+(OS Lab Manual | Page 2 of 8) Tj T*
+(Lab 2: CPU Scheduling - SJF) Tj T*
+(Shortest Job First \(SJF\) schedules processes in ascending order of CPU burst) Tj T*
+(length. For processes with burst times 6, 8, 7, and 3 ms arriving at t=0, the) Tj T*
+(average waiting time under SJF is 7.0 ms \(0 + 3 + 9 + 16\) / 4.) Tj T*
+ET
+endstream
+endobj
+8 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 3 0 R >> >> /Contents 9 0 R >>
+endobj
+9 0 obj
+<< /Length 388 >>
+stream
+BT
+/F1 12 Tf
+50 760 Td
+18 TL
+(OS Lab Manual | Page 3 of 8) Tj T*
+(Lab 3: Page Replacement - Belady Anomaly) Tj T*
+(Belady's anomaly occurs in FIFO page replacement when increasing the number of) Tj T*
+(allocated page frames unexpectedly increases the number of page faults. LRU) Tj T*
+(and Optimal algorithms are stack algorithms and never suffer from Belady's) Tj T*
+(anomaly.) Tj T*
+ET
+endstream
+endobj
+10 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 3 0 R >> >> /Contents 11 0 R >>
+endobj
+11 0 obj
+<< /Length 266 >>
+stream
+BT
+/F1 12 Tf
+50 760 Td
+18 TL
+(OS Lab Manual | Page 4 of 8) Tj T*
+(Lab 4: Thread Synchronization) Tj T*
+(Mutex locks enforce mutual exclusion on critical sections. Counting semaphores) Tj T*
+(coordinate resource pools and producer-consumer bounded buffers.) Tj T*
+ET
+endstream
+endobj
+12 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 3 0 R >> >> /Contents 13 0 R >>
+endobj
+13 0 obj
+<< /Length 250 >>
+stream
+BT
+/F1 12 Tf
+50 760 Td
+18 TL
+(OS Lab Manual | Page 5 of 8) Tj T*
+(Lab 5: Deadlock Avoidance) Tj T*
+(The Banker algorithm checks whether granting a resource request leaves the) Tj T*
+(system in a safe state where all processes can complete.) Tj T*
+ET
+endstream
+endobj
+14 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 3 0 R >> >> /Contents 15 0 R >>
+endobj
+15 0 obj
+<< /Length 264 >>
+stream
+BT
+/F1 12 Tf
+50 760 Td
+18 TL
+(OS Lab Manual | Page 6 of 8) Tj T*
+(Lab 6: Virtual Memory Paging) Tj T*
+(Page tables map virtual page numbers to physical frame numbers. A Translation) Tj T*
+(Lookaside Buffer \(TLB\) caches recent translations in hardware.) Tj T*
+ET
+endstream
+endobj
+16 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 3 0 R >> >> /Contents 17 0 R >>
+endobj
+17 0 obj
+<< /Length 285 >>
+stream
+BT
+/F1 12 Tf
+50 760 Td
+18 TL
+(OS Lab Manual | Page 7 of 8) Tj T*
+(Lab 7: Kernel Error Codes) Tj T*
+(Diagnostic reference: ERR-4096 indicates a page-table allocation failure) Tj T*
+(caused by exhausted contiguous kernel DMA memory \(4096-byte frame alignment) Tj T*
+(fault\).) Tj T*
+ET
+endstream
+endobj
+18 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 3 0 R >> >> /Contents 19 0 R >>
+endobj
+19 0 obj
+<< /Length 262 >>
+stream
+BT
+/F1 12 Tf
+50 760 Td
+18 TL
+(OS Lab Manual | Page 8 of 8) Tj T*
+(Lab 8: File System Inodes) Tj T*
+(An inode stores file metadata including permissions, timestamps, size, and) Tj T*
+(direct/indirect block pointers, separate from directory entry names.) Tj T*
+ET
+endstream
+endobj
+xref
+0 20
+0000000000 65535 f 
+0000000009 00000 n 
+0000000058 00000 n 
+0000000162 00000 n 
+0000000232 00000 n 
+0000000358 00000 n 
+0000000720 00000 n 
+0000000846 00000 n 
+0000001246 00000 n 
+0000001372 00000 n 
+0000001810 00000 n 
+0000001938 00000 n 
+0000002255 00000 n 
+0000002383 00000 n 
+0000002684 00000 n 
+0000002812 00000 n 
+0000003127 00000 n 
+0000003255 00000 n 
+0000003591 00000 n 
+0000003719 00000 n 
+trailer
+<< /Size 20 /Root 1 0 R >>
+startxref
+4032
+%%EOF

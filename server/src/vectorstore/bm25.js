@@ -5,18 +5,40 @@ const STOPWORDS = new Set([
   'do', 'did', 'can', 'could', 'would', 'should', 'this', 'these', 'those', 'into'
 ]);
 
-export function tokenize(text, { removeStopwords = true } = {}) {
+/**
+ * Lightweight English suffix stemmer (Porter-inspired) applied only to ASCII words >= 4 chars.
+ * Preserves Unicode / Devanagari tokens untouched.
+ */
+export function stemToken(token) {
+  if (!/^[a-z0-9_]+$/.test(token) || token.length < 4) return token;
+  let w = token;
+  if (w.endsWith('ies') && w.length > 4) w = w.slice(0, -3) + 'y';
+  else if (w.endsWith('es') && w.length > 4) w = w.slice(0, -2);
+  else if (w.endsWith('s') && !w.endsWith('ss') && w.length > 3) w = w.slice(0, -1);
+
+  if (w.endsWith('ing') && w.length > 5) w = w.slice(0, -3);
+  else if (w.endsWith('ed') && w.length > 4) w = w.slice(0, -2);
+  else if (w.endsWith('ly') && w.length > 4) w = w.slice(0, -2);
+  return w;
+}
+
+/**
+ * Unicode-aware tokenizer supporting Latin, numbers, and Devanagari (\p{L}\p{N} + combining marks \p{M}).
+ */
+export function tokenize(text, { removeStopwords = true, stem = true } = {}) {
   if (!text || typeof text !== 'string') return [];
-  const raw = text.toLowerCase().match(/[a-z0-9_]+/g) || [];
-  return raw.filter(tok => tok.length >= 2 && (!removeStopwords || !STOPWORDS.has(tok)));
+  const raw = text.toLowerCase().match(/[\p{L}\p{M}\p{N}_]+/gu) || [];
+  return raw
+    .filter(tok => tok.length >= 2 && (!removeStopwords || !STOPWORDS.has(tok)))
+    .map(tok => (stem ? stemToken(tok) : tok));
 }
 
 export class BM25Index {
   constructor({ k1 = 1.5, b = 0.75 } = {}) {
     this.k1 = k1;
     this.b = b;
-    this.docs = new Map(); // chunkId -> { chunkId, documentId, tokens, tf: Map, length }
-    this.df = new Map();   // term -> count of chunks containing term
+    this.docs = new Map();
+    this.df = new Map();
     this.totalLength = 0;
   }
 
@@ -47,12 +69,7 @@ export class BM25Index {
     for (const term of tf.keys()) {
       this.df.set(term, (this.df.get(term) || 0) + 1);
     }
-    this.docs.set(chunkId, {
-      chunkId,
-      documentId,
-      length: tokens.length,
-      tf
-    });
+    this.docs.set(chunkId, { chunkId, documentId, length: tokens.length, tf });
     this.totalLength += tokens.length;
   }
 
@@ -82,34 +99,22 @@ export class BM25Index {
   removeDocument(documentId) {
     const toRemove = [];
     for (const [chunkId, entry] of this.docs.entries()) {
-      if (entry.documentId === documentId) {
-        toRemove.push(chunkId);
-      }
+      if (entry.documentId === documentId) toRemove.push(chunkId);
     }
-    for (const chunkId of toRemove) {
-      this.removeChunk(chunkId);
-    }
+    for (const chunkId of toRemove) this.removeChunk(chunkId);
     return toRemove.length;
   }
 
   rebuild(documents = []) {
     this.clear();
-    for (const doc of documents) {
-      this.addDocument(doc);
-    }
+    for (const doc of documents) this.addDocument(doc);
   }
 
-  /**
-   * Score all indexed chunks (optionally filtered by documentIds) against a query.
-   * Returns a Map<chunkId, { bm25Score, matchedKeywords }> and sorted array.
-   */
   scoreQuery(query, { documentIds = null } = {}) {
     const queryTokens = Array.from(new Set(tokenize(query)));
     const N = this.docs.size;
     const avgdl = this.avgdl || 1;
-    const docFilter = Array.isArray(documentIds) && documentIds.length > 0
-      ? new Set(documentIds)
-      : null;
+    const docFilter = Array.isArray(documentIds) && documentIds.length > 0 ? new Set(documentIds) : null;
 
     const scores = new Map();
     if (N === 0 || queryTokens.length === 0) {
@@ -117,7 +122,6 @@ export class BM25Index {
     }
 
     const ranked = [];
-
     for (const [chunkId, entry] of this.docs.entries()) {
       if (docFilter && !docFilter.has(entry.documentId)) continue;
 
@@ -139,9 +143,7 @@ export class BM25Index {
       const rounded = Number(score.toFixed(6));
       const record = { chunkId, bm25Score: rounded, matchedKeywords };
       scores.set(chunkId, record);
-      if (rounded > 0) {
-        ranked.push(record);
-      }
+      if (rounded > 0) ranked.push(record);
     }
 
     ranked.sort((a, b) => b.bm25Score - a.bm25Score);

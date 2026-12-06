@@ -1,7 +1,11 @@
 {
-  "generatedAt": "2026-12-06T06:47:23.670Z",
+  "generatedAt": "2026-12-06T07:28:12.691Z",
+  "embeddingProvider": "gemini-rest",
+  "embeddingModel": "gemini-embedding-001",
+  "embeddingDim": 768,
   "dataset": "eval/dataset.json",
-  "inScopeQuestions": 20,
+  "datasetSize": 64,
+  "inScopeQuestions": 57,
   "baseline": {
     "chunkSize": 500,
     "overlap": 50,
@@ -10,22 +14,9 @@
     "rerank": false,
     "multiQuery": false
   },
-  "winner": {
-    "name": "mode=keyword",
-    "config": {
-      "chunkSize": 500,
-      "overlap": 50,
-      "topK": 5,
-      "mode": "keyword",
-      "rerank": false,
-      "multiQuery": false
-    },
-    "mrr": 1,
-    "hitAt3": 1,
-    "recallAtK": 1,
-    "avgLatencyMs": 0.09
-  },
-  "recommendation": "Best config is \"mode=keyword\" with MRR 1 (delta +0.025 vs baseline), Hit@3 100.0%, Recall@k 100.0%, avg latency 0.09ms, and ~484 tokens/answer.",
+  "significantWinner": false,
+  "winner": null,
+  "recommendation": "No statistically significant difference from baseline (95% bootstrap CIs overlap across all variants).",
   "runs": [
     {
       "name": "baseline (hybrid, c=500, o=50, k=5)",
@@ -38,19 +29,28 @@
         "rerank": false,
         "multiQuery": false
       },
-      "numChunks": 20,
+      "numChunks": 79,
       "hitAt3": 1,
-      "mrr": 0.975,
+      "hitAt3CI": {
+        "mean": 1,
+        "lower": 1,
+        "upper": 1
+      },
+      "mrr": 0.9649,
+      "mrrCI": {
+        "mean": 0.9649,
+        "lower": 0.9298,
+        "upper": 0.9912
+      },
       "recallAtK": 1,
-      "contextPrecision": 0.25,
-      "faithfulness": 0.9725,
-      "answerRelevancy": 0.9625,
-      "avgLatencyMs": 0.48,
-      "p95LatencyMs": 0.51,
-      "avgTokensPerAnswer": 656,
+      "contextPrecision": 0.2,
+      "avgLatencyMs": 1.59,
+      "p95LatencyMs": 5.26,
+      "avgTokensPerAnswer": 626,
       "deltaMrr": 0,
       "deltaHit3": 0,
-      "deltaLatencyMs": 0
+      "deltaLatencyMs": 0,
+      "significantVsBaseline": false
     },
     {
       "name": "chunkSize=300",
@@ -63,19 +63,28 @@
         "rerank": false,
         "multiQuery": false
       },
-      "numChunks": 32,
+      "numChunks": 149,
       "hitAt3": 1,
-      "mrr": 1,
+      "hitAt3CI": {
+        "mean": 1,
+        "lower": 1,
+        "upper": 1
+      },
+      "mrr": 0.9708,
+      "mrrCI": {
+        "mean": 0.9708,
+        "lower": 0.9357,
+        "upper": 1
+      },
       "recallAtK": 1,
-      "contextPrecision": 0.35,
-      "faithfulness": 1,
-      "answerRelevancy": 1,
-      "avgLatencyMs": 0.41,
-      "p95LatencyMs": 0.53,
-      "avgTokensPerAnswer": 449,
-      "deltaMrr": 0.025,
+      "contextPrecision": 0.3368,
+      "avgLatencyMs": 1.97,
+      "p95LatencyMs": 6.61,
+      "avgTokensPerAnswer": 430,
+      "deltaMrr": 0.0059,
       "deltaHit3": 0,
-      "deltaLatencyMs": -0.07
+      "deltaLatencyMs": 0.38,
+      "significantVsBaseline": false
     },
     {
       "name": "chunkSize=800",
@@ -88,19 +97,28 @@
         "rerank": false,
         "multiQuery": false
       },
-      "numChunks": 16,
+      "numChunks": 79,
       "hitAt3": 1,
-      "mrr": 0.975,
+      "hitAt3CI": {
+        "mean": 1,
+        "lower": 1,
+        "upper": 1
+      },
+      "mrr": 0.9649,
+      "mrrCI": {
+        "mean": 0.9649,
+        "lower": 0.9298,
+        "upper": 0.9912
+      },
       "recallAtK": 1,
       "contextPrecision": 0.2,
-      "faithfulness": 0.9725,
-      "answerRelevancy": 0.9625,
-      "avgLatencyMs": 0.12,
-      "p95LatencyMs": 0.13,
-      "avgTokensPerAnswer": 719,
+      "avgLatencyMs": 1.59,
+      "p95LatencyMs": 5.19,
+      "avgTokensPerAnswer": 626,
       "deltaMrr": 0,
       "deltaHit3": 0,
-      "deltaLatencyMs": -0.36
+      "deltaLatencyMs": 0,
+      "significantVsBaseline": false
     },
     {
       "name": "overlap=0",
@@ -113,19 +131,28 @@
         "rerank": false,
         "multiQuery": false
       },
-      "numChunks": 20,
+      "numChunks": 79,
       "hitAt3": 1,
-      "mrr": 0.975,
+      "hitAt3CI": {
+        "mean": 1,
+        "lower": 1,
+        "upper": 1
+      },
+      "mrr": 0.9649,
+      "mrrCI": {
+        "mean": 0.9649,
+        "lower": 0.9298,
+        "upper": 0.9912
+      },
       "recallAtK": 1,
-      "contextPrecision": 0.22,
-      "faithfulness": 0.9575,
-      "answerRelevancy": 0.9292,
-      "avgLatencyMs": 0.14,
-      "p95LatencyMs": 0.15,
-      "avgTokensPerAnswer": 654,
+      "contextPrecision": 0.2,
+      "avgLatencyMs": 0.57,
+      "p95LatencyMs": 1.08,
+      "avgTokensPerAnswer": 626,
       "deltaMrr": 0,
       "deltaHit3": 0,
-      "deltaLatencyMs": -0.34
+      "deltaLatencyMs": -1.02,
+      "significantVsBaseline": false
     },
     {
       "name": "overlap=100",
@@ -138,19 +165,28 @@
         "rerank": false,
         "multiQuery": false
       },
-      "numChunks": 20,
+      "numChunks": 79,
       "hitAt3": 1,
-      "mrr": 0.95,
+      "hitAt3CI": {
+        "mean": 1,
+        "lower": 1,
+        "upper": 1
+      },
+      "mrr": 0.9649,
+      "mrrCI": {
+        "mean": 0.9649,
+        "lower": 0.9298,
+        "upper": 0.9912
+      },
       "recallAtK": 1,
-      "contextPrecision": 0.24,
-      "faithfulness": 0.9725,
-      "answerRelevancy": 0.9625,
-      "avgLatencyMs": 0.15,
-      "p95LatencyMs": 0.21,
-      "avgTokensPerAnswer": 653,
-      "deltaMrr": -0.025,
+      "contextPrecision": 0.2,
+      "avgLatencyMs": 0.96,
+      "p95LatencyMs": 3.03,
+      "avgTokensPerAnswer": 626,
+      "deltaMrr": 0,
       "deltaHit3": 0,
-      "deltaLatencyMs": -0.33
+      "deltaLatencyMs": -0.63,
+      "significantVsBaseline": false
     },
     {
       "name": "topK=3",
@@ -163,19 +199,28 @@
         "rerank": false,
         "multiQuery": false
       },
-      "numChunks": 20,
+      "numChunks": 79,
       "hitAt3": 1,
-      "mrr": 0.975,
+      "hitAt3CI": {
+        "mean": 1,
+        "lower": 1,
+        "upper": 1
+      },
+      "mrr": 0.9649,
+      "mrrCI": {
+        "mean": 0.9649,
+        "lower": 0.9298,
+        "upper": 0.9912
+      },
       "recallAtK": 1,
-      "contextPrecision": 0.4,
-      "faithfulness": 0.9725,
-      "answerRelevancy": 0.9625,
-      "avgLatencyMs": 0.27,
-      "p95LatencyMs": 0.43,
-      "avgTokensPerAnswer": 440,
+      "contextPrecision": 0.3333,
+      "avgLatencyMs": 0.72,
+      "p95LatencyMs": 1.65,
+      "avgTokensPerAnswer": 425,
       "deltaMrr": 0,
       "deltaHit3": 0,
-      "deltaLatencyMs": -0.21
+      "deltaLatencyMs": -0.87,
+      "significantVsBaseline": false
     },
     {
       "name": "topK=8",
@@ -188,19 +233,28 @@
         "rerank": false,
         "multiQuery": false
       },
-      "numChunks": 20,
+      "numChunks": 79,
       "hitAt3": 1,
-      "mrr": 0.975,
+      "hitAt3CI": {
+        "mean": 1,
+        "lower": 1,
+        "upper": 1
+      },
+      "mrr": 0.9649,
+      "mrrCI": {
+        "mean": 0.9649,
+        "lower": 0.9298,
+        "upper": 0.9912
+      },
       "recallAtK": 1,
-      "contextPrecision": 0.1625,
-      "faithfulness": 0.9725,
-      "answerRelevancy": 0.9625,
-      "avgLatencyMs": 0.19,
-      "p95LatencyMs": 0.28,
-      "avgTokensPerAnswer": 957,
+      "contextPrecision": 0.125,
+      "avgLatencyMs": 0.74,
+      "p95LatencyMs": 1.86,
+      "avgTokensPerAnswer": 924,
       "deltaMrr": 0,
       "deltaHit3": 0,
-      "deltaLatencyMs": -0.29
+      "deltaLatencyMs": -0.85,
+      "significantVsBaseline": false
     },
     {
       "name": "mode=keyword",
@@ -213,19 +267,28 @@
         "rerank": false,
         "multiQuery": false
       },
-      "numChunks": 20,
+      "numChunks": 79,
       "hitAt3": 1,
-      "mrr": 1,
+      "hitAt3CI": {
+        "mean": 1,
+        "lower": 1,
+        "upper": 1
+      },
+      "mrr": 0.9737,
+      "mrrCI": {
+        "mean": 0.9737,
+        "lower": 0.9386,
+        "upper": 1
+      },
       "recallAtK": 1,
-      "contextPrecision": 0.4508,
-      "faithfulness": 0.9725,
-      "answerRelevancy": 0.9625,
-      "avgLatencyMs": 0.09,
-      "p95LatencyMs": 0.11,
-      "avgTokensPerAnswer": 484,
-      "deltaMrr": 0.025,
+      "contextPrecision": 0.2196,
+      "avgLatencyMs": 0.3,
+      "p95LatencyMs": 0.41,
+      "avgTokensPerAnswer": 596,
+      "deltaMrr": 0.0088,
       "deltaHit3": 0,
-      "deltaLatencyMs": -0.39
+      "deltaLatencyMs": -1.29,
+      "significantVsBaseline": false
     },
     {
       "name": "mode=semantic",
@@ -238,19 +301,28 @@
         "rerank": false,
         "multiQuery": false
       },
-      "numChunks": 20,
-      "hitAt3": 0.95,
-      "mrr": 0.85,
-      "recallAtK": 0.95,
-      "contextPrecision": 0.22,
-      "faithfulness": 0.925,
-      "answerRelevancy": 0.8792,
-      "avgLatencyMs": 0.16,
-      "p95LatencyMs": 0.21,
-      "avgTokensPerAnswer": 652,
-      "deltaMrr": -0.125,
-      "deltaHit3": -0.05,
-      "deltaLatencyMs": -0.32
+      "numChunks": 79,
+      "hitAt3": 0.9825,
+      "hitAt3CI": {
+        "mean": 0.9825,
+        "lower": 0.9474,
+        "upper": 1
+      },
+      "mrr": 0.9561,
+      "mrrCI": {
+        "mean": 0.9561,
+        "lower": 0.9123,
+        "upper": 0.9912
+      },
+      "recallAtK": 0.9825,
+      "contextPrecision": 0.1965,
+      "avgLatencyMs": 0.54,
+      "p95LatencyMs": 0.77,
+      "avgTokensPerAnswer": 626,
+      "deltaMrr": -0.0088,
+      "deltaHit3": -0.0175,
+      "deltaLatencyMs": -1.05,
+      "significantVsBaseline": false
     },
     {
       "name": "rerank=on (MMR/Gemini)",
@@ -263,19 +335,28 @@
         "rerank": true,
         "multiQuery": false
       },
-      "numChunks": 20,
+      "numChunks": 79,
       "hitAt3": 1,
-      "mrr": 0.975,
+      "hitAt3CI": {
+        "mean": 1,
+        "lower": 1,
+        "upper": 1
+      },
+      "mrr": 0.9649,
+      "mrrCI": {
+        "mean": 0.9649,
+        "lower": 0.9298,
+        "upper": 0.9912
+      },
       "recallAtK": 1,
-      "contextPrecision": 0.25,
-      "faithfulness": 0.9725,
-      "answerRelevancy": 0.9625,
-      "avgLatencyMs": 0.35,
-      "p95LatencyMs": 0.8,
-      "avgTokensPerAnswer": 656,
+      "contextPrecision": 0.2,
+      "avgLatencyMs": 452.17,
+      "p95LatencyMs": 1130.12,
+      "avgTokensPerAnswer": 626,
       "deltaMrr": 0,
       "deltaHit3": 0,
-      "deltaLatencyMs": -0.13
+      "deltaLatencyMs": 450.58,
+      "significantVsBaseline": false
     },
     {
       "name": "multiQuery=on",
@@ -288,19 +369,28 @@
         "rerank": false,
         "multiQuery": true
       },
-      "numChunks": 20,
+      "numChunks": 79,
       "hitAt3": 1,
-      "mrr": 0.975,
+      "hitAt3CI": {
+        "mean": 1,
+        "lower": 1,
+        "upper": 1
+      },
+      "mrr": 0.9649,
+      "mrrCI": {
+        "mean": 0.9649,
+        "lower": 0.9298,
+        "upper": 0.9912
+      },
       "recallAtK": 1,
-      "contextPrecision": 0.25,
-      "faithfulness": 0.9725,
-      "answerRelevancy": 0.9625,
-      "avgLatencyMs": 0.3,
-      "p95LatencyMs": 0.31,
-      "avgTokensPerAnswer": 656,
+      "contextPrecision": 0.2,
+      "avgLatencyMs": 823.16,
+      "p95LatencyMs": 552.61,
+      "avgTokensPerAnswer": 627,
       "deltaMrr": 0,
       "deltaHit3": 0,
-      "deltaLatencyMs": -0.18
+      "deltaLatencyMs": 821.57,
+      "significantVsBaseline": false
     }
   ]
 }

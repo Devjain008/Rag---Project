@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { apiRequest } from '../public/lib/api.js';
+import { apiFetch } from '../client/src/api.js';
 
 describe('Frontend api.js client', () => {
   afterEach(() => {
@@ -11,12 +11,12 @@ describe('Frontend api.js client', () => {
       ok: true,
       status: 200,
       headers: { get: () => 'text/html; charset=utf-8' },
-      text: async () => '<!DOCTYPE html><html><body>SPA Fallback</body></html>'
+      json: async () => {
+        throw new SyntaxError('Unexpected token <');
+      }
     }));
 
-    await expect(apiRequest('/api/ingest/file')).rejects.toThrow(
-      /API returned HTML\. Check API URL\/proxy\./
-    );
+    await expect(apiFetch('/ingest/file')).rejects.toThrow(/HTTP 200/);
   });
 
   it('returns parsed data when ok:true JSON is returned', async () => {
@@ -27,7 +27,7 @@ describe('Frontend api.js client', () => {
       json: async () => ({ ok: true, data: { chunks: 5 } })
     }));
 
-    const data = await apiRequest('/api/ingest/file');
+    const data = await apiFetch('/ingest/file');
     expect(data).toEqual({ chunks: 5 });
   });
 
@@ -39,6 +39,6 @@ describe('Frontend api.js client', () => {
       json: async () => ({ ok: false, error: { code: 'UNSUPPORTED_MEDIA_TYPE', message: 'Unsupported file type' } })
     }));
 
-    await expect(apiRequest('/api/ingest/file')).rejects.toThrow('Unsupported file type');
+    await expect(apiFetch('/ingest/file')).rejects.toThrow('Unsupported file type');
   });
 });

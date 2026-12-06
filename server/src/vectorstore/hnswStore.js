@@ -38,6 +38,9 @@ export class HNSWStore {
 
   _matchesFilter(chunk, filter = {}) {
     if (!filter) return true;
+    if (filter.ownerId && chunk.ownerId && chunk.ownerId !== filter.ownerId) {
+      return false;
+    }
     if (Array.isArray(filter.documentIds) && filter.documentIds.length > 0) {
       if (!filter.documentIds.includes(chunk.documentId)) return false;
     }
@@ -95,7 +98,8 @@ export class HNSWStore {
 
   add(chunks = []) {
     for (const chunk of chunks) {
-      if (!chunk?.chunkId || !Array.isArray(chunk.embedding)) continue;
+      const emb = chunk?.embedding;
+      if (!chunk?.chunkId || (!Array.isArray(emb) && !ArrayBuffer.isView(emb))) continue;
       const level = this._randomLevel();
       const node = {
         chunk,

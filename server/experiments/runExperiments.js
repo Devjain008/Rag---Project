@@ -43,6 +43,8 @@ const ABLATION_CONFIGS = [
   BASELINE,
   { ...BASELINE, name: 'chunkSize=300', factor: 'chunkSize', chunkSize: 300 },
   { ...BASELINE, name: 'chunkSize=800', factor: 'chunkSize', chunkSize: 800 },
+  { ...BASELINE, name: 'overlap=0', factor: 'overlap', overlap: 0 },
+  { ...BASELINE, name: 'overlap=100', factor: 'overlap', overlap: 100 },
   { ...BASELINE, name: 'topK=3', factor: 'topK', topK: 3 },
   { ...BASELINE, name: 'topK=8', factor: 'topK', topK: 8 },
   { ...BASELINE, name: 'mode=keyword', factor: 'mode', mode: 'keyword' },
@@ -115,12 +117,35 @@ async function runSingleConfig(cfg, parsedCorpus, dataset, embeddings, embedCach
     });
 
     if (missingTexts.length > 0) {
-      const computed = await embeddings.embedDocuments(missingTexts);
-      missingIndices.forEach((origIdx, i) => {
-        const key = hashText(rawChunks[origIdx].content, modelTag);
-        embedCache[key] = computed[i];
-        vectors[origIdx] = computed[i];
-      });
+      const sliceSize = 40;
+      for (let start = 0; start < missingTexts.length; start += sliceSize) {
+        const textSlice = missingTexts.slice(start, start + sliceSize);
+        const idxSlice = missingIndices.slice(start, start + sliceSize);
+        let computed;
+        for (let attempt = 0; attempt < 4; attempt++) {
+          try {
+            computed = await embeddings.embedDocuments(textSlice);
+            break;
+          } catch (err) {
+            if (String(err?.message || '').includes('429') && attempt < 3) {
+              console.warn(`Embedding 429 on ${docItem.filename} (offset ${start}); waiting 45s...`);
+              await new Promise(r => setTimeout(r, 45000));
+            } else {
+              throw err;
+            }
+          }
+        }
+        idxSlice.forEach((origIdx, i) => {
+          const key = hashText(rawChunks[origIdx].content, modelTag);
+          embedCache[key] = computed[i];
+          vectors[origIdx] = computed[i];
+        });
+        saveEmbedCache(embedCache);
+        if (start + sliceSize < missingTexts.length) {
+          await new Promise(r => setTimeout(r, 2500));
+        }
+      }
+      await new Promise(r => setTimeout(r, 1500));
     }
 
     totalChunks += rawChunks.length;

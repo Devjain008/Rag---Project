@@ -11,5 +11,5 @@ export const RAG_CONFIG = Object.freeze({
   keywordBm25Threshold: 0.4,
   hybridMinSemantic: 0.57,
   hybridMinBm25: 0.38,
-  hybridMinFused: 0.25
+  hybridMinFused: 0.03
 });

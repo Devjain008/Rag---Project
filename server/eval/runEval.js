@@ -284,13 +284,26 @@ async function runEvaluation() {
     // Out-of-scope refusal accuracy via real RAGStateGraph grading + structured guardrail
     let trueRefusals = 0;
     for (const oq of outScope) {
-      const res = await ragGraph.execute({
-        question: oq.question,
-        mode,
-        topK: k,
-        runJudge: false,
-        useCache: false
-      });
+      let res;
+      for (let attempt = 0; attempt < 3; attempt++) {
+        try {
+          res = await ragGraph.execute({
+            question: oq.question,
+            mode,
+            topK: k,
+            runJudge: false,
+            useCache: false
+          });
+          break;
+        } catch (err) {
+          if ((err?.status === 429 || String(err?.message || '').includes('429')) && attempt < 2) {
+            console.warn(`Rate limited on ${oq.id}; waiting 35s before retry...`);
+            await sleep(35000);
+          } else {
+            throw err;
+          }
+        }
+      }
       if (res.refused) {
         trueRefusals++;
       } else {

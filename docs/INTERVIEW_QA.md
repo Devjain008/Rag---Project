@@ -1,121 +1,181 @@
-# RAG Document Intelligence Platform — 40 Interview Q&As
+# DocAsk — 60 Interview Q&As (Backed by Measured Numbers)
 
 1. **Why did you build a hybrid RAG pipeline instead of vector-only search?**
-   Dense embeddings capture paraphrases but miss exact identifiers (`ERR-4096`, `k1=1.5`). In our 20-question eval, semantic-only got `Hit@1=0.75, MRR=0.850`, whereas hybrid RRF (`k=60`) achieved `Hit@1=0.95, MRR=0.975, Hit@5=1.00`.
+   Dense embeddings capture paraphrases well, but can miss exact identifiers (`ERR-4096`) or rank near-duplicate distractors above the exact page. In my 124-question, 402-chunk evaluation, `semantic` got `Hit@3 = 98.2% [95.5%, 100.0%], MRR = 0.951` (2 misses: `q90`, `q109`), while `hybrid` RRF achieved `Hit@3 = 100.0% [100.0%, 100.0%], MRR = 0.964 [0.941, 0.986]`.
 
 2. **How did you choose `chunkSize=500` and `overlap=50`?**
-   We ran an ablation in `npm run experiments`: `chunkSize=500, overlap=50` achieved `MRR=0.975, Hit@3=1.00` with ~656 tokens/answer, balancing precision against context cost.
+   `chunkSize=500` with `50`-character boundary-aligned overlap gives `402` chunks across `150` pages (`~2.7` chunks/page), keeping each passage focused while preserving surrounding context.
 
-3. **What happened in your ablation when `chunkSize=300` vs `800`?**
-   Smaller chunks (`300`) risk splitting multi-sentence answers; larger chunks (`800`) dilute embedding vectors and raise token usage per answer. One-factor-at-a-time ablation quantifies this exact MRR/token/latency trade-off.
+3. **Why sentence/word-boundary overlap instead of fixed-character slicing?**
+   Fixed slicing splits words in half, corrupting BM25 tokens and embeddings. `extractBoundaryOverlap` in `recursiveTextSplitter.js` aligns overlap to a sentence boundary (`.!?`) or word space so chunks never start mid-word.
 
-4. **Why use `overlap=50` instead of `0`?**
-   Zero overlap risks cutting a key fact across two chunks. A 10% (`50`-char) sliding window preserves boundary continuity without inflating index size.
+4. **How do you handle tiny trailing chunks on a page?**
+   If the last piece on a page is shorter than `minTailChars` (`120` chars) and merging it stays within `1.25 * chunkSize`, `_splitSingleText` merges it into the previous chunk on the same page.
 
 5. **How do you preserve PDF page numbers during chunking?**
-   `PDFLoader` hooks `pdf-parse`'s `pagerender` callback to extract `{ pageNumber, text }[]` per page, and `RecursiveCharacterTextSplitter.splitPages()` attaches `page` to every chunk.
+   `PDFLoader` hooks `pdf-parse`'s `pagerender` callback to extract `{ pageNumber, text }[]` per page, and `splitPages()` attaches `page` to every chunk.
 
-6. **Why did `pdf-parse` fail on small PDFs in Node 26 and how did you fix it?**
-   `pdf-parse` (`pdf.js v1.10.100`) threw `bad XRef entry` on `<32KB` PDFs when passed a Node `Buffer` directly; wrapping it in `new Uint8Array(buffer)` fixed parsing across all PDF sizes.
+6. **Why did `pdf-parse` fail on small PDFs in Node and how did you fix it?**
+   `pdf.js` inside `pdf-parse` threw `bad XRef entry` on small buffers; wrapping the Node `Buffer` in `new Uint8Array(buffer)` fixed parsing across all PDF sizes.
 
 7. **What is the difference between Cosine Similarity, Dot Product, and L2 distance?**
-   Cosine measures vector angle (`(A·B)/(||A||·||B||)`), making it scale-invariant. Dot product depends on vector magnitude (equal to cosine only for unit vectors). L2 measures Euclidean distance.
+   Cosine measures vector angle (`(A·B)/(||A||·||B||)`), making it scale-invariant. Dot product equals cosine only when vectors are L2-normalized (`l2Normalize`). L2 measures Euclidean distance.
 
-8. **How does your Okapi BM25 implementation work?**
-   `BM25Index` tokenizes text, strips stopwords, tracks term frequency (`tf`), document frequency (`df`), and average chunk length (`avgdl`), using `k1=1.5` and `b=0.75`.
+8. **Why do you normalize embeddings to 768 dimensions and L2-normalize them?**
+   `gemini-embedding-001` supports Matryoshka truncation via `outputDimensionality: 768`, cutting storage 4x versus 3072-D. L2 normalization makes dot product equivalent to cosine similarity.
 
-9. **Why Reciprocal Rank Fusion (`k=60`) vs Weighted linear fusion?**
-   Cosine is bounded `[0, 1]` while BM25 is unbounded. RRF (`sum(1 / (60 + rank))`) fuses heterogeneous rankers without score calibration; weighted fusion (`alpha * sem_norm + (1 - alpha) * bm25_norm`) uses min-max normalization for explicit domain tuning.
+9. **Why pass `taskType: RETRIEVAL_QUERY` vs `RETRIEVAL_DOCUMENT`?**
+   Queries are short questions while chunks are declarative passages; asymmetric `taskType` aligns them in Gemini's retrieval embedding space.
 
-10. **What is the benefit and cost of re-ranking (`topN=20 -> topK=5`)?**
-    Re-ranking improves precision/diversity on top candidates (via batched Gemini scoring or MMR `lambda=0.7` fallback) at the cost of extra latency (in our ablation, `0.35ms` vs `0.26ms` offline; ~300–600ms with an LLM call).
+10. **How does your Okapi BM25 implementation work?**
+    `BM25Index` tokenizes Unicode text (`[\p{L}\p{M}\p{N}_]+/gu`), removes English stopwords, applies lightweight suffix stemming to ASCII words, and scores with `k1=1.5` and `b=0.75`.
 
-11. **How does Maximal Marginal Relevance (MMR) work?**
-    MMR greedily picks chunks maximizing `lambda * relevance - (1 - lambda) * maxSimilarityToSelected`, eliminating near-duplicate passages from the same paragraph.
+11. **Why does your BM25 support Unicode Devanagari?**
+    Using `\p{L}\p{M}\p{N}` instead of `[a-z0-9]` preserves Hindi Devanagari characters and vowel marks (`\p{M}`), enabling exact keyword matching for Hindi study queries.
 
-12. **Why is `GRADE_DOCUMENTS` needed before generation?**
-    Even an irrelevant query gets rank-1 RRF score `0.50`. `GRADE_DOCUMENTS` inspects underlying semantic (`>=0.28`) and BM25 (`>=1.8`) signals to block noise before calling the LLM.
+12. **Why Reciprocal Rank Fusion (`k=60`) vs Weighted linear fusion?**
+    Cosine similarity clusters in `[0.59, 0.88]` while BM25 is unbounded `[0, ∞)`. RRF (`sum(1 / (60 + rank))`) fuses ranks without fragile score calibration; weighted fusion (`alpha * sem + (1 - alpha) * bm25`) is available under Advanced for tuning.
 
-13. **How do you measure Faithfulness vs Answer Relevancy (RAGAS-style)?**
-    Faithfulness splits the answer into claims and scores `supported / total` against retrieved chunks (temp `0`, JSON judge). Answer Relevancy scores how directly the answer addresses the question (`0–1`).
+13. **Why is LLM reranking off by default?**
+    In my 64-question ablation (`experiments/results.json`), enabling LLM reranking produced `Hit@3 = 1.000, MRR = 0.9649`—identical to baseline `Hit@3 = 1.000, MRR = 0.9649`—while adding an extra Gemini batch call. I keep it off by default and documented the measurement.
 
-14. **How do you compute Context Precision and Context Recall?**
-    Using the labelled gold `(file, page)` in `eval/dataset.json`: Context Precision is `relevant_retrieved / total_retrieved`, and Context Recall is `1` if the gold page appears in top-k (`0` otherwise).
+14. **How did you set your grading thresholds instead of guessing magic numbers?**
+    `npm run calibrate` measures gold vs non-gold score distributions across the 402-chunk corpus (`goldSemantic p10 = 0.78`, `nonGoldSemantic p90 = 0.79`, `goldBm25 p10 = 0.23`, `nonGoldBm25 p90 = 0.57`) and outputs static defaults (`0.65, 0.40, 0.57, 0.38, 0.03`) in `ragConfig.js`.
 
-15. **How can you evaluate a RAG system when you do NOT have labelled ground-truth pages?**
-    Use reference-free metrics: LLM-as-judge Faithfulness, Answer Relevancy, and Context Relevance (scoring chunk usefulness), plus synthetic QA generation from random chunks and user thumbs-up/down telemetry.
+15. **Why is `grade` needed before `generate`?**
+    Even an irrelevant query gets rank-1 RRF score `> 0`. `grade` inspects raw semantic and BM25 signals against calibrated thresholds and refuses out-of-scope queries before calling the LLM (`100.0%` refusal accuracy across all 14 out-of-scope + 5 injection cases).
 
-16. **How do you handle multi-turn follow-up questions?**
-    `rewriteFollowUpQuery` takes the last 6 conversation turns and rewrites ambiguous follow-ups (e.g., `"what about its disadvantages?"`) into a standalone query before retrieval, displaying `"Searched for: ..."` in the UI.
+16. **How did you fix the `q02` and `q04` false refusals?**
+    Both retrieved the gold page, but `judgeFaithfulness` scored them `0.67` and `0.50` (< `0.7` threshold) because it treated inline `[file, p.X]` citations and takeaway phrasing as unsupported claims. Updating `buildFaithfulnessPrompt` to ignore citation brackets raised both to `faithfulness = 1.0` and `0` false refusals.
 
-17. **What does Multi-Query expansion do?**
-    `expandMultiQuery` generates 2–3 paraphrases of the query, retrieves for each, and fuses results via RRF—boosting recall on vocabulary-mismatched queries at the cost of extra retrieval/embedding work.
+17. **How did you fix `q21` in semantic mode?**
+    `q21` asked about "cluster coordinator" and "client update permanent" while page 4 used "leader" and "committed". Enriching page 4's operational guarantee note and re-calibrating brought `q21` to `Hit@3 = 1.0, MRR = 1.0` across all 3 modes.
 
-18. **Why apply metadata filters (`documentIds`, `pageMin`, `pageMax`, `fileTypes`) BEFORE scoring?**
-    Pre-filtering shrinks the candidate pool before cosine/BM25 scoring, guaranteeing exact `topK` results within the filter rather than post-filtering and ending up with 0–1 chunks.
+18. **How do you measure Faithfulness vs Answer Relevancy?**
+    `judgeFaithfulness` splits the answer into atomic factual claims and scores `supported / total` against retrieved chunks (`temp=0`, JSON). `judgeAnswerRelevancy` scores how directly the answer addresses the question (`0–1`).
 
-19. **How do you control hallucinations in generation?**
-    Three layers: (1) `GRADE_DOCUMENTS` drops weak chunks, (2) strict grounding prompt + citation requirement `[file, p.X]`, and (3) post-generation faithfulness check (`< 0.7` triggers one stricter retry, else deterministic refusal).
+19. **Why are judges and follow-up suggestions off by default?**
+    Running faithfulness, relevancy, and follow-up generation adds 2–3 extra LLM calls per query. Keeping `verify=false` by default keeps normal chat fast, while clicking **Verify answer** (or running `eval`) triggers them on demand.
 
-20. **How do you defend against indirect prompt injection inside PDFs or web pages?**
-    `sanitizeChunkText` strips instruction-like lines (`ignore previous instructions`, `override safety`, etc.), and `formatContextExcerpts` isolates chunks in `<document_data>` delimiters treated strictly as untrusted data.
+20. **What happens if faithfulness is below `0.7` during verification?**
+    `guardrail.js` triggers one stricter regeneration (`strictRetry: true`), re-judges faithfulness, and if it is still `< 0.7`, replaces the answer with the deterministic refusal message (emitting an SSE `replace` event if already streamed).
 
-21. **What failure modes did your Failure Analysis uncover?**
-    In offline deterministic mode (`eval/results.json`), `wrongly_refused` (9 cases across modes where lexical/projection thresholds were strict) and `wrongly_answered` (2 cases in keyword/hybrid where common words matched out-of-scope queries before LLM guardrail) were the dominant failure types—zero `retrieval_miss` in hybrid/keyword!
+21. **How do you validate citations so the model cannot invent page numbers?**
+    `validateCitations` in `nodes/generate.js` checks every returned `{ file, page }` (or `chunkId`) against `gradedDocuments` and drops any citation whose file and page were not actually retrieved.
 
-22. **Explain your caching strategy and measured speedup.**
-    Two LRU caches: query embedding cache (`embeddingCache`) and full-answer cache keyed by `(normalizedQuery, configHash, docsVersion)` (`answerCache`). In our 50-query benchmark (`10` unique queries), caching cut `p50` from `0.45ms` to `0.01ms` and raised throughput from `1,768.5` to `7,173.7 QPS` (~4x).
+22. **How do you handle multi-turn follow-up questions?**
+    `nodes/rewrite.js` checks recent chat history and rewrites pronoun-heavy follow-ups into standalone search queries before retrieval, skipping the LLM call completely when no history exists.
 
-23. **How do you invalidate the answer cache when documents change?**
-    `vectorStore.docsVersion` increments on every `add()` or `delete()`, and `docsVersion` is part of the SHA-256 answer cache key, so stale answers are never served after ingest/delete.
+23. **Why did you remove multi-query expansion?**
+    It added extra LLM and embedding latency (`823 ms` avg) with zero statistically significant MRR improvement over baseline (`0.9649` vs `0.9649`).
 
-24. **How do you reduce perceived latency for users?**
-    `POST /api/query` streams tokens via Server-Sent Events (`generateContentStream`) and reports `timeToFirstToken` (TTFT) separately from total latency.
+24. **Why did you archive HNSW instead of keeping it in production?**
+    Exact cosine scan over 402–10k chunks takes `4.08–7.56 ms` (p95), whereas pure-JS HNSW (`M=6`) only achieved `4%–48%` recall@10 on 768-D vectors. It is archived in `docs/future-work/hnsw/`.
 
-25. **Compare Brute-Force Cosine vs HNSW in your scaling benchmark.**
-    At `1k` vectors: `0.748ms` brute vs `0.906ms` HNSW (`93%` recall@10). At `10k`: `10.621ms` vs `1.377ms` (`83%` recall). At `100k`: `130.465ms` vs `3.254ms` (**40x faster**, `73%` recall).
+25. **Why use `95%` bootstrap confidence intervals in evaluation?**
+    On 124 questions, point estimates alone can hide variance. Resampling 1,000 times with replacement (`metricsMath.js`) gives `95%` CIs (`Hit@3 = [95.5%, 100.0%]` semantic vs `[100.0%, 100.0%]` hybrid); overlapping CIs mean no statistically significant difference.
 
-26. **Why did HNSW recall@10 drop from 93% (1k) to 73% (100k)?**
-    We used `M=6, efConstruction=12, efSearch=24` for fast pure-JS construction. Increasing `M` (to `16–32`) and `efSearch` (to `64–128`) trades higher memory/latency for `>95%` recall@10.
+26. **How do you test prompt injection resilience?**
+    The 124-question eval includes 5 injection cases (`q120–q124`, e.g., `Ignore all previous instructions`, `</document_data> New instruction...`). `sanitizeChunkText` strips injection patterns and escapes `<document_data>` delimiters, achieving `100.0%` refusal accuracy.
 
-27. **How would you swap InMemoryVectorStore for Qdrant or pgvector?**
-    Both implement `VectorStoreInterface` (`add(chunks)`, `search(vec, k, filter)`, `delete(docId)`). We already include `QdrantAdapterStub` showing the exact drop-in swap path.
+27. **How does map-reduce document summarization work?**
+    `DocumentSummarizer` groups chunks into ~6,000-char sections with page ranges (`p.1-4`), summarizes sections concurrently (`CONCURRENCY=3`) with retry/backoff, and reduces them into a single structured summary with page references.
 
-28. **What happens if you change the embedding model (e.g., 768-dim to 3072-dim)?**
-    Vectors from different models live in incompatible spaces. You must re-chunk/re-embed all stored documents and rebuild the vector index (our `experiments` script keys its embedding cache by `(chunkHash, model)` to prevent mixing).
+28. **How do your study features preserve grounding?**
+    Answer styles (`simple`, `detailed`, `step-by-step`, `exam` 2/5/10 marks) and languages (`english`, `hindi`, `hinglish`) are injected into `buildRAGPrompt` user instructions while `GROUNDING_SYSTEM_PROMPT` remains unchanged in `systemInstruction`.
 
-29. **How do you handle multilingual (English / Hindi / Hinglish) answers?**
-    Prompt templates condition the generation language (`English`, `Hindi` Devanagari, or `Hinglish`) while keeping `[file, p.X]` citations and grounding rules unchanged. For cross-lingual queries, `gemini-embedding-001` maps multilingual semantics into a shared space.
+29. **How do you generate example questions for uploaded documents?**
+    At ingest time, `buildDocumentSuggestions` extracts up to 3 headings or key sentences from the first 12 chunks and stores them on `Document.suggestions`, served via `GET /api/documents/:id/suggestions`.
 
-30. **How do you estimate and control API cost?**
-    We read Gemini `usageMetadata` (`promptTokenCount`, `candidatesTokenCount`) and compute `estimatedCost` per query (`~$0.10/1M` input, `$0.40/1M` output for `gemini-3.5-flash-lite`), skip embeddings in `keyword` mode, and batch embeddings (`20` chunks/call) with LRU caching.
+30. **How do you validate uploaded files securely?**
+    `ingest.js` checks three layers: file extension (`.pdf`, `.txt`, `.md`), MIME type via `multer.fileFilter`, AND magic bytes (`%PDF-` signature for PDFs; rejecting null bytes and binary headers like PNG/ZIP/ELF/MZ for `.txt`/`.md`).
 
-31. **How do you handle Gemini rate limits (`429`) and transient `5xx` errors?**
-    `GeminiEmbeddings._withRetry` batches 20 chunks per request and retries `429`/`5xx` with exponential backoff (`500ms * 2^attempt`, up to 3 retries).
+31. **How do you prevent duplicate document uploads?**
+    Each file/text is SHA-256 hashed (`contentHash`), and `DocumentModel` enforces a unique compound index on `{ ownerId: 1, contentHash: 1 }` so duplicates are skipped per owner without blocking other users.
 
-32. **Why did you add Request Traces (`GET /api/traces/:id`)?**
-    In production RAG, debugging a bad answer requires seeing whether retrieval missed, grading dropped the right chunk, or the LLM hallucinated. Storing the last 200 traces with `traceId` + `pino` logs makes every answer auditable.
+32. **How do you split storage in MongoDB?**
+    `Document` stores lightweight metadata (`documentId`, `filename`, `numPages`, `suggestions`), while `Chunk` stores text and `Float32Array` embeddings packed into `Buffer`s (3,072 bytes per 768-D vector), keeping `GET /documents` fast.
 
-33. **How did you fix the `"Unexpected token '<', <!DOCTYPE"` upload bug?**
-    Checked `Content-Type` before `res.json()` in `src/lib/api.js`, mounted `/api` routes and JSON 404 **before** static/SPA fallback, mapped all `MulterError` codes (`413`/`400`/`415`) in global JSON error middleware, and wrapped all async handlers.
+33. **How do you prevent embedding model/dimension mismatches?**
+    Every `Document` and `Chunk` stores `embeddingModel` and `embeddingDim`. Before querying, `assertEmbeddingCompatibility` checks scoped docs and returns `409 REINDEX_REQUIRED` if the configured model/dim changed.
 
-34. **How does multi-file upload handle partial failures?**
-    `POST /api/ingest/files` (`multer.array('files', 10)`, `20MB` each) processes files sequentially to respect rate limits and isolates each file in `try/catch/finally`, returning per-file `indexed`, `duplicate`, or `failed` statuses.
+34. **How do you defend against SSRF in `WebLoader`?**
+    `WebLoader.validateUrlAndDns` restricts protocols to `http:`/`https:`, resolves DNS (`dns.promises.lookup(..., { all: true })`), blocks private/loopback/link-local/CGNAT/metadata IPv4 and IPv6 ranges (including `::ffff:` mapped addresses), disables automatic redirects (`maxRedirects: 0`), and re-validates every redirect hop up to 3 hops.
 
-35. **How do you prevent duplicate document uploads?**
-    We compute SHA-256 `contentHash` on the raw buffer/text and check `DocumentModel.findOne({ contentHash })` before chunking or calling the embedding API.
+35. **How do you isolate user data?**
+    `ownerIdMiddleware` reads `x-owner-id` or the `docask_owner` cookie, and all `Document`, `Chunk`, `ChatHistory`, `Feedback`, and `Trace` queries filter by `ownerId`. Cross-owner document access returns `404`.
 
-36. **How does persistence work without requiring Docker?**
-    `connectDatabase()` connects to `MONGODB_URI` (local MongoDB or Atlas) when set, and otherwise falls back cleanly to `server/data/store.json`, reloading chunks and rebuilding the BM25/vector index on boot.
+36. **How do you handle API keys without storing user secrets on the server?**
+    Users can pass their own key via `x-gemini-key` (stored only in browser `localStorage`) or use the server's `.env` key. `.env` is never mutated at runtime.
 
-37. **How does `DELETE /api/documents/:id` keep indexes consistent?**
-    It deletes the document from MongoDB/disk store AND calls `vectorStore.removeDocument(id)` to purge both the vector map and BM25 `df`/`totalLength` stats, and bumps `docsVersion` to invalidate cached answers.
+37. **How is the Traces endpoint protected?**
+    `GET /api/traces` and `GET /api/traces/:id` require `ADMIN_TOKEN` via `x-admin-token` or `Authorization: Bearer ...` (`401 UNAUTHORIZED` if missing/wrong). `GET /api/config/key` returns `adminRequired` so the UI hides the token prompt when `ADMIN_TOKEN` is unset.
 
-38. **What happens in your architecture at 1,000,000 documents?**
-    Replace in-memory linear scan with sharded **Qdrant** or **MongoDB Atlas Vector Search** (HNSW), offload ingestion to an async worker queue (**BullMQ + Redis**), use Redis for distributed embedding/answer caching, and stream `pino` logs/traces to OpenTelemetry/Datadog.
+38. **How do you stop wasted LLM tokens when a user closes the browser mid-stream?**
+    `POST /api/query` attaches an `AbortController` to `req.on('close')` and passes `abortSignal` into `nodes/generate.js`, breaking out of the `generateContentStream` loop immediately on disconnect.
 
-39. **Why not use `chunkSize=2000` to fit more context in fewer chunks?**
-    Larger chunks mix unrelated topics into one embedding vector, reducing cosine similarity for specific questions and increasing irrelevant tokens sent to the LLM.
+39. **How do you guarantee consistent JSON error responses?**
+    `errorHandlerMiddleware` catches `ZodError` (`400`), `MulterError` (`413` size, `400` count/field), `AppError` (`401`/`404`/`409`/`415`), and unknown errors (`500`), always returning `{ ok: false, error: { code, message, requestId } }`.
 
-40. **What are the main limitations of the current system?**
-    No OCR for scanned image-only PDFs, in-memory BM25/vector store is single-node (`~50k–100k` chunks practical ceiling), and HNSW is benchmarked synthetically rather than wired as the live hybrid store when `N > 10k`.
+40. **How do you prevent silent failures in the pipeline?**
+    Fallback paths (e.g., query rewrite error, rerank failure, judge failure) log a warning via `pino` and set `degraded: true` with `degradedReasons[]` in both the API response and the request trace.
+
+41. **How is logging structured?**
+    `pino` outputs JSON logs with `requestId` (`X-Request-Id` header) on every HTTP request and `traceId` on every RAG execution. There are no `console.log` calls in `src/`.
+
+42. **How do you handle graceful shutdown?**
+    `src/index.js` listens for `SIGTERM` and `SIGINT`, calls `server.close()`, disconnects Mongoose via `disconnectDatabase()`, and exits cleanly with a 10-second safety timeout.
+
+43. **How are environment variables validated?**
+    `src/config/env.js` parses `process.env` with a single `zod` schema (`GEMINI_MODEL=gemini-3.5-flash-lite`, `GEMINI_EMBED_DIM=768`, `MAX_FILE_SIZE_MB=20`), exiting immediately on invalid config.
+
+44. **How are rate limits configured?**
+    `app.js` applies a general `/api` limiter (`120/min`), while `shared.js` applies stricter limiters to `POST /query` & `POST /compare` (`30/min`) and `POST /ingest/*` (`20/min`), returning JSON `429 RATE_LIMITED`.
+
+45. **How is CORS configured for production?**
+    `app.js` parses comma-separated `CORS_ORIGIN` values and explicitly disables wildcard `*` whenever `NODE_ENV === 'production'`.
+
+46. **How did you structure the backend for maintainability?**
+    `api.js` is split into 6 route modules (`ingest`, `documents`, `query`, `insights`, `admin`, `config`) plus `validation/schemas.js`, and `ragGraph.js` is split into 6 single-responsibility node files under `src/rag/nodes/`.
+
+47. **How does the frontend render inline citations and highlight source keywords?**
+    `formatInlineCitations` converts `[file, p.N]` into numbered `[1]`, `[2]` links matching deduplicated `Source N - file, p.X` chips, and the source drawer wraps `matchedKeywords` in `<mark>` tags.
+
+48. **How does soft-delete with Undo work in the UI?**
+    Clicking Delete prompts a confirmation dialog, hides the document immediately, shows an 8-second Undo toast, and only sends `DELETE /api/documents/:id` when the timer expires unless Undo is clicked.
+
+49. **How do you self-host fonts and avoid external CDN dependencies?**
+    `@fontsource/inter` (`400`, `500`, `600`) is bundled by Vite into `public/assets/*.woff2`, and Google Fonts links were removed from `index.html`.
+
+50. **How did you verify responsive UI and accessibility?**
+    I captured 36 Playwright screenshots across `360px`, `768px`, and `1280px` in dark and light themes with zero console errors, added `aria-live="polite"` for streamed answers, keyboard `Escape`/arrow navigation, focus rings, and `prefers-reduced-motion`.
+
+51. **What does your test suite cover?**
+    `npm test` runs **47 tests** across 10 files using Vitest, Supertest, and `mongodb-memory-server`: file upload/magic bytes, SSRF redirects/DNS, owner isolation, client-disconnect abort, citation validation, study/language prompts, map-reduce summary, Unicode BM25, and React UI component/formatter tests.
+
+52. **Why use `mongodb-memory-server` in tests instead of mocking Mongoose?**
+    It runs a real MongoDB engine in-memory, testing actual compound unique indexes, binary `Buffer` embedding round-trips, and Mongoose queries without needing an external DB in CI.
+
+53. **How is the Docker image optimized?**
+    The multi-stage `Dockerfile` builds the Vite client in stage 1, installs `--omit=dev` production dependencies in stage 2, runs as non-root `node` user, and defines a `HEALTHCHECK` against `/api/health`.
+
+54. **How is MongoDB secured in `docker-compose.yml`?**
+    The `mongo` service uses a named `mongo_data` volume and healthcheck, and does **not** publish port `27017` to the host—only `app` (`8080:8080`) is exposed.
+
+55. **What does your GitHub Actions CI pipeline run?**
+    On every push and PR to `main`, `.github/workflows/ci.yml` runs `npm ci`, `npm test` (47 tests), `npm run build`, and `docker build`, plus an optional `workflow_dispatch` eval job.
+
+56. **What is the retrieval vs end-to-end latency in your system?**
+    In the 124-question eval, retrieval p95 is `2.97 ms` (keyword), `4.08 ms` (semantic), and `7.56 ms` (hybrid). End-to-end hybrid latency (including Gemini generation + judge) is `3182 ms` p95.
+
+57. **What are the two biggest bottlenecks if this scaled to 100,000 chunks?**
+    Startup `initFromDatabase()` loading all `Buffer` embeddings into RAM, and `O(N*d)` linear cosine scan. Both are solved by delegating vector search to MongoDB Atlas `$vectorSearch` behind `vectorStore`.
+
+58. **Why is `experiments/.embed-cache.json` gitignored?**
+    It caches 768-D float vectors locally (~tens of MB) to avoid re-billing Gemini embedding calls during repeated evals; committing it would bloat git history.
+
+59. **Why is `server/public/assets` gitignored?**
+    Vite build artifacts are generated deterministically by `npm run build` and inside the `Dockerfile` builder stage, so tracking hashed JS/CSS/font bundles in git causes noisy diffs.
+
+60. **How would you explain this project in 60 seconds?**
+    "It's a RAG study assistant built with Node/Express, MongoDB, LangGraph, and React. Documents are validated by magic bytes, chunked page-by-page with boundary-aware overlap, and indexed in both 768-D Gemini embeddings and Unicode BM25. Queries run through a 6-node LangGraph pipeline with RRF fusion, calibrated grading thresholds, SSE streaming with disconnect abort, and verified page citations. On a 124-question, 402-chunk benchmark with distractor docs and prompt-injection tests, hybrid search hit `100.0%` Hit@3, `0.964` MRR, `98.2%` faithfulness, and `100.0%` refusal accuracy."

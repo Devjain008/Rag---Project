@@ -81,7 +81,7 @@ export function errorHandlerMiddleware(err, req, res, _next) {
         ok: false,
         error: {
           code: 'LIMIT_UNEXPECTED_FILE',
-          message: `Unexpected file field "${err.field || ''}". Use "file" or "files".`,
+          message: `Unexpected file field "${err.field || ''}". Use "files".`,
           requestId
         }
       });

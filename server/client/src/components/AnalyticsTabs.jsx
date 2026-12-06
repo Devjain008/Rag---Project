@@ -132,8 +132,17 @@ export function EvalTabView({ evalData, evalLoading, evalError, onRetryEval, fai
       <div className="content-container">
         <div className="empty-state">
           <BarChart3 size={28} />
-          <h3>No Evaluation Results Yet</h3>
-          <p>Run <code>npm run eval</code> in <code>server/</code> with a valid <code>GEMINI_API_KEY</code>.</p>
+          <h3>No results yet</h3>
+          <p>
+            Evaluation metrics will appear here after running the benchmark.{' '}
+            <a
+              href="https://github.com/Devjain008/Rag---Project#measured-results"
+              target="_blank"
+              rel="noreferrer"
+            >
+              How to generate
+            </a>
+          </p>
         </div>
       </div>
     );
@@ -263,8 +272,17 @@ export function ExperimentsTabView({ expData, expLoading, expError, onRetryExp }
       <div className="content-container">
         <div className="empty-state">
           <FlaskConical size={28} />
-          <h3>No Ablation Results Yet</h3>
-          <p>Run <code>npm run experiments</code> in <code>server/</code> to generate ablation data.</p>
+          <h3>No results yet</h3>
+          <p>
+            Ablation experiment results will appear here once generated.{' '}
+            <a
+              href="https://github.com/Devjain008/Rag---Project#measured-results"
+              target="_blank"
+              rel="noreferrer"
+            >
+              How to generate
+            </a>
+          </p>
         </div>
       </div>
     );
@@ -342,11 +360,24 @@ export function TracesTabView({
   tracesData,
   tracesLoading,
   tracesError,
+  adminRequired = true,
   hasAdminToken,
   onSaveAdminToken,
   onRetryTraces
 }) {
   const [tokenInput, setTokenInput] = useState('');
+
+  if (adminRequired === false) {
+    return (
+      <div className="content-container">
+        <div className="empty-state">
+          <Activity size={28} />
+          <h3>Traces disabled</h3>
+          <p>Set <code>ADMIN_TOKEN</code> on the server to enable request trace inspection.</p>
+        </div>
+      </div>
+    );
+  }
 
   if (!hasAdminToken || (tracesError && tracesError.toLowerCase().includes('admin'))) {
     return (

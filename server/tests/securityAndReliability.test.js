@@ -87,8 +87,8 @@ afterEach(async () => {
   }
 });
 
-describe('P0/P1 Security, Storage, Summary, Guardrail & Multilingual Tests', () => {
-  it('P0-3: map-reduce summarizes 100-page synthetic doc and retains unique fact on page 100', async () => {
+describe('Security, Storage, Summary, Guardrail & Multilingual Tests', () => {
+  it('summarizes a 100-page synthetic doc via map-reduce and retains unique fact on page 100', async () => {
     const chunks = [];
     for (let p = 1; p <= 100; p++) {
       const fact = p === 100 ? ' Unique final fact: QUANTUM_LATTICE_7742.' : '';
@@ -107,7 +107,7 @@ describe('P0/P1 Security, Storage, Summary, Guardrail & Multilingual Tests', () 
     expect(result.summary).toContain('QUANTUM_LATTICE_7742');
   });
 
-  it('P0-4: ingests a 400-page generated PDF with split Document/Chunk storage and GET /documents omits embeddings', async () => {
+  it('ingests a 400-page generated PDF with split Document/Chunk storage and GET /documents omits embeddings', async () => {
     const pdfBuffer = await new Promise((resolve, reject) => {
       const doc = new PDFDocument({ autoFirstPage: false });
       const bufs = [];
@@ -136,7 +136,7 @@ describe('P0/P1 Security, Storage, Summary, Guardrail & Multilingual Tests', () 
     expect(listRes.body.data.documents[0].embedding).toBeUndefined();
   }, 20000);
 
-  it('P0-6: WebLoader SSRF blocks loopback, private IPv4/IPv6, metadata, DNS-to-private, and redirects', async () => {
+  it('rejects loopback, private IPv4/IPv6, metadata, DNS-to-private, and redirects in WebLoader SSRF guard', async () => {
     await expect(WebLoader.load('http://127.0.0.1:8080/secret')).rejects.toThrow(/Blocked/i);
     await expect(WebLoader.load('http://10.0.0.1/internal')).rejects.toThrow(/Blocked/i);
     await expect(WebLoader.load('http://[::1]:8080/')).rejects.toThrow(/Blocked/i);
@@ -160,7 +160,7 @@ describe('P0/P1 Security, Storage, Summary, Guardrail & Multilingual Tests', () 
     ).rejects.toThrow(/Blocked/i);
   });
 
-  it('P0-6: enforces ownerId isolation across documents (404 for cross-owner) and ADMIN_TOKEN (401)', async () => {
+  it('enforces ownerId isolation across documents (404 for cross-owner) and ADMIN_TOKEN (401)', async () => {
     const up = await request(app)
       .post('/api/ingest/url')
       .set('x-owner-id', 'owner-a')
@@ -182,7 +182,7 @@ describe('P0/P1 Security, Storage, Summary, Guardrail & Multilingual Tests', () 
     expect(tracesOk.status).toBe(200);
   });
 
-  it('P0-7: structured guardrail does NOT refuse a valid answer containing "no information"', async () => {
+  it('does NOT refuse a valid structured answer containing the phrase "no information"', async () => {
     const up = await request(app)
       .post('/api/ingest/url')
       .send({
@@ -204,7 +204,7 @@ describe('P0/P1 Security, Storage, Summary, Guardrail & Multilingual Tests', () 
     expect(q.body.data.answer).toContain('no information');
   });
 
-  it('P0-8 & Step 3: verify=false skips judge by default, verify=true runs judge + followUps', async () => {
+  it('skips judge by default (verify=false) and runs judge + followUps when verify=true', async () => {
     const up = await request(app)
       .post('/api/ingest/url')
       .send({
@@ -221,6 +221,7 @@ describe('P0/P1 Security, Storage, Summary, Guardrail & Multilingual Tests', () 
       documentIds: [docId]
     });
     expect(qDefault.status).toBe(200);
+    expect(qDefault.body.data.refused).toBe(false);
     expect(qDefault.body.data.metrics.quality.judged).toBe(false);
 
     const qVerified = await request(app).post('/api/query').send({
@@ -230,16 +231,39 @@ describe('P0/P1 Security, Storage, Summary, Guardrail & Multilingual Tests', () 
       verify: true
     });
     expect(qVerified.status).toBe(200);
+    expect(qVerified.body.data.refused).toBe(false);
     expect(qVerified.body.data.metrics.quality.judged).toBe(true);
     expect(qVerified.body.data.metrics.quality.faithfulness).toBeGreaterThan(0.8);
   });
 
-  it('P1-2: BM25 tokenizes Unicode Devanagari (Hindi) text and retrieves matching chunks', () => {
+  it('tokenizes Unicode Devanagari (Hindi) text in BM25 and retrieves matching chunks', () => {
     const bm25 = new BM25Index();
     bm25.addChunk({ chunkId: 'hi_1', documentId: 'd1', content: 'वितरित प्रणाली में सहमति एल्गोरिदम राफ्ट का उपयोग करता है' });
     bm25.addChunk({ chunkId: 'en_1', documentId: 'd2', content: 'Distributed systems use Raft consensus algorithm' });
     const { ranked } = bm25.scoreQuery('सहमति राफ्ट');
     expect(ranked.length).toBeGreaterThanOrEqual(1);
     expect(ranked[0].chunkId).toBe('hi_1');
+  });
+
+  it('rejects spoofed PDF without %PDF- magic bytes and binary content disguised as .txt', async () => {
+    const fakePdf = await request(app)
+      .post('/api/ingest/files')
+      .attach('files', Buffer.from('not really a pdf file'), {
+        filename: 'spoof.pdf',
+        contentType: 'application/pdf'
+      });
+    expect(fakePdf.status).toBe(200);
+    expect(fakePdf.body.data.summary.failed).toBe(1);
+    expect(fakePdf.body.data.results[0].error).toMatch(/Invalid PDF file signature/i);
+
+    const fakeTxt = await request(app)
+      .post('/api/ingest/files')
+      .attach('files', Buffer.from('%PDF-1.4\x00binary'), {
+        filename: 'spoof.txt',
+        contentType: 'text/plain'
+      });
+    expect(fakeTxt.status).toBe(200);
+    expect(fakeTxt.body.data.summary.failed).toBe(1);
+    expect(fakeTxt.body.data.results[0].error).toMatch(/Binary content rejected/i);
   });
 });

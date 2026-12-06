@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef, Suspense } from 'react';
 import ReactMarkdown from 'react-markdown';
 import {
-  FileText, Send, Upload, Trash2, Settings, Sparkles,
+  FileText, Send, Upload, Trash2, Settings, List,
   CheckCircle2, AlertTriangle, Globe, BookOpen,
   ThumbsUp, ThumbsDown, RefreshCw, Sun, Moon, Menu, X,
   Copy, SlidersHorizontal, MoreVertical, Square, ChevronDown, ChevronUp
@@ -26,19 +26,18 @@ const TracesTabView = React.lazy(() =>
   import('./components/AnalyticsTabs.jsx').then(m => ({ default: m.TracesTabView }))
 );
 
-const TABS = [
+const PRIMARY_TABS = [
   { id: 'chat', label: 'Chat' },
-  { id: 'compare', label: 'Compare' },
+  { id: 'compare', label: 'Compare' }
+];
+
+const INSIGHTS_TABS = [
   { id: 'evaluation', label: 'Evaluation' },
   { id: 'experiments', label: 'Experiments' },
   { id: 'traces', label: 'Traces' }
 ];
 
-const EXAMPLE_QUESTIONS = [
-  'What does ERR-4096 indicate in the OS Lab Manual?',
-  'Explain Belady\'s anomaly in FIFO page replacement.',
-  'How does Raft elect a leader without split votes?'
-];
+const ALL_TABS = [...PRIMARY_TABS, ...INSIGHTS_TABS];
 
 const DEFAULT_SEARCH = {
   mode: 'hybrid',
@@ -47,14 +46,72 @@ const DEFAULT_SEARCH = {
   fusionMethod: 'rrf',
   alpha: 0.5,
   style: 'simple',
+  marks: 5,
   language: 'english'
 };
+
+function middleEllipsis(name = '', maxLen = 28) {
+  if (!name || name.length <= maxLen) return name;
+  const dotIdx = name.lastIndexOf('.');
+  const ext = dotIdx > 0 && name.length - dotIdx <= 8 ? name.slice(dotIdx) : '';
+  const stem = ext ? name.slice(0, dotIdx) : name;
+  const avail = maxLen - ext.length - 3;
+  if (avail <= 4) return `${name.slice(0, maxLen - 3)}...`;
+  const front = Math.ceil(avail * 0.6);
+  const back = avail - front;
+  return `${stem.slice(0, front)}...${back > 0 ? stem.slice(-back) : ''}${ext}`;
+}
+
+function formatFileSize(bytes = 0) {
+  if (!bytes || bytes <= 0) return '';
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function dedupeChunksByFilePage(chunks = []) {
+  const out = [];
+  const seen = new Set();
+  for (const c of chunks) {
+    const key = `${c.file || 'doc'}::${c.page ?? 1}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(c);
+  }
+  return out;
+}
+
+function highlightKeywords(text = '', keywords = []) {
+  if (!text || !Array.isArray(keywords) || keywords.length === 0) return text;
+  const escaped = keywords
+    .filter(k => typeof k === 'string' && k.length >= 2)
+    .slice(0, 12)
+    .map(k => k.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+  if (!escaped.length) return text;
+  const re = new RegExp(`(${escaped.join('|')})`, 'gi');
+  return String(text).split(re).map((part, idx) =>
+    idx % 2 === 1 ? <mark key={idx} className="highlight-kw">{part}</mark> : part
+  );
+}
+
+function formatInlineCitations(text = '', uniqueChunks = []) {
+  if (!text || !uniqueChunks.length) return text;
+  return text.replace(/\[([^,\]]+),\s*p\.?\s*(\d+)\]/gi, (match, filePart, pagePart) => {
+    const normFile = filePart.trim().toLowerCase();
+    const normPage = Number(pagePart);
+    const idx = uniqueChunks.findIndex(
+      c => String(c.file || '').trim().toLowerCase() === normFile && Number(c.page) === normPage
+    );
+    if (idx >= 0) return `[${idx + 1}](#cite-${idx + 1})`;
+    return match;
+  });
+}
 
 export default function App() {
   const [activeTab, setActiveTab] = useState(() => {
     try {
       const saved = localStorage.getItem('docask_active_tab');
-      return TABS.some(t => t.id === saved) ? saved : 'chat';
+      return ALL_TABS.some(t => t.id === saved) ? saved : 'chat';
     } catch {
       return 'chat';
     }
@@ -97,10 +154,14 @@ export default function App() {
   const [compareLoading, setCompareLoading] = useState(false);
 
   const [showSettings, setShowSettings] = useState(false);
+  const [showInsightsMenu, setShowInsightsMenu] = useState(false);
   const [apiKeyInput, setApiKeyInput] = useState(() => getStoredGeminiKey());
   const [serverKeyConfigured, setServerKeyConfigured] = useState(false);
+  const [adminRequired, setAdminRequired] = useState(false);
   const [adminTokenInput, setAdminTokenInput] = useState(() => getStoredAdminToken());
   const [keyStatus, setKeyStatus] = useState('');
+  const [docSuggestions, setDocSuggestions] = useState([]);
+  const [pendingDeleteMap, setPendingDeleteMap] = useState({});
 
   const [evalData, setEvalData] = useState(null);
   const [evalLoading, setEvalLoading] = useState(false);
@@ -119,12 +180,12 @@ export default function App() {
   const fileInputRef = useRef(null);
   const textareaRef = useRef(null);
 
-  function addToast(message, type = 'info') {
+  function addToast(message, type = 'info', { actionLabel = null, onAction = null, durationMs = 4500 } = {}) {
     const id = `t_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
-    setToasts(prev => [...prev, { id, message, type }]);
+    setToasts(prev => [...prev, { id, message, type, actionLabel, onAction }]);
     setTimeout(() => {
       setToasts(prev => prev.filter(t => t.id !== id));
-    }, 4500);
+    }, durationMs);
   }
 
   useEffect(() => {
@@ -148,6 +209,7 @@ export default function App() {
         setSourceDrawerChunk(null);
         setSummaryModal(null);
         setShowSettings(false);
+        setShowInsightsMenu(false);
       }
     }
     window.addEventListener('keydown', onKeyDown);
@@ -170,6 +232,7 @@ export default function App() {
     try {
       const data = await apiFetch('/config/key');
       setServerKeyConfigured(Boolean(data?.configured));
+      setAdminRequired(Boolean(data?.adminRequired));
     } catch {}
   }
 
@@ -211,13 +274,26 @@ export default function App() {
     if (activeTab === 'traces' && getStoredAdminToken()) loadTraces();
   }, [activeTab]);
 
+  const visibleDocs = docs.filter(d => !pendingDeleteMap[d.document_id]);
   const hasKey = Boolean(getStoredGeminiKey().trim() || serverKeyConfigured);
-  const hasDocs = docs.length > 0;
-  const composerDisabledReason = !hasKey
-    ? 'Add your Gemini key'
-    : !hasDocs
-      ? 'Upload a document first'
-      : '';
+  const hasDocs = visibleDocs.length > 0;
+  const composerDisabledReason = !hasDocs ? 'Upload a document first' : '';
+
+  useEffect(() => {
+    if (!visibleDocs.length) {
+      setDocSuggestions([]);
+      return;
+    }
+    const targetId = selectedDocIds.length === 1 ? selectedDocIds[0] : visibleDocs[0].document_id;
+    const localDoc = visibleDocs.find(d => d.document_id === targetId);
+    if (localDoc?.suggestions?.length > 0) {
+      setDocSuggestions(localDoc.suggestions.slice(0, 3));
+      return;
+    }
+    apiFetch(`/documents/${targetId}/suggestions`)
+      .then(data => setDocSuggestions((data?.suggestions || []).slice(0, 3)))
+      .catch(() => setDocSuggestions([]));
+  }, [docs, selectedDocIds, pendingDeleteMap]);
 
   async function uploadFiles(fileList) {
     const files = Array.from(fileList || []);
@@ -256,15 +332,44 @@ export default function App() {
     }
   }
 
-  async function handleDeleteDoc(documentId) {
-    try {
-      await apiFetch(`/documents/${documentId}`, { method: 'DELETE' });
-      setSelectedDocIds(prev => prev.filter(id => id !== documentId));
-      addToast('Document deleted', 'ok');
-      await loadDocuments();
-    } catch (err) {
-      addToast(err.message, 'err');
-    }
+  function handleDeleteDoc(documentId, filename = 'this document') {
+    if (typeof window !== 'undefined' && !window.confirm(`Delete "${filename}"?`)) return;
+    if (pendingDeleteMap[documentId]) return;
+
+    const timer = setTimeout(async () => {
+      try {
+        await apiFetch(`/documents/${documentId}`, { method: 'DELETE' });
+        setSelectedDocIds(prev => prev.filter(id => id !== documentId));
+        setPendingDeleteMap(prev => {
+          const next = { ...prev };
+          delete next[documentId];
+          return next;
+        });
+        await loadDocuments();
+      } catch (err) {
+        setPendingDeleteMap(prev => {
+          const next = { ...prev };
+          delete next[documentId];
+          return next;
+        });
+        addToast(err.message, 'err');
+      }
+    }, 8000);
+
+    setPendingDeleteMap(prev => ({ ...prev, [documentId]: timer }));
+    addToast(`Deleted "${middleEllipsis(filename, 22)}"`, 'info', {
+      durationMs: 8000,
+      actionLabel: 'Undo',
+      onAction: () => {
+        clearTimeout(timer);
+        setPendingDeleteMap(prev => {
+          const next = { ...prev };
+          delete next[documentId];
+          return next;
+        });
+        addToast('Restore complete', 'ok');
+      }
+    });
   }
 
   async function handleSummarizeDoc(documentId) {
@@ -287,6 +392,11 @@ export default function App() {
     if (e) e.preventDefault();
     const q = (customQuestion ?? question).trim();
     if (!q || streaming || composerDisabledReason) return;
+    if (!hasKey) {
+      setKeyStatus('Add your Gemini API key to send questions.');
+      setShowSettings(true);
+      return;
+    }
 
     setActiveTab('chat');
     if (!customQuestion) {
@@ -315,6 +425,7 @@ export default function App() {
         topK: Number(searchCfg.topK),
         rerank: searchCfg.rerank,
         style: searchCfg.style,
+        marks: Number(searchCfg.marks || 5),
         language: searchCfg.language,
         documentIds: selectedDocIds.length ? selectedDocIds : undefined,
         pageMin: selectedDocIds.length === 1 && pageMin ? Number(pageMin) : null,
@@ -380,6 +491,7 @@ export default function App() {
                       degradedReasons: payload.degradedReasons,
                       replacedAfterStream: payload.replacedAfterStream || m.replacedAfterStream,
                       retrievedChunks: payload.retrieved_chunks || [],
+                      followUps: payload.followUps || [],
                       metrics: payload.metrics
                     }
                   : m
@@ -417,6 +529,7 @@ export default function App() {
           topK: Number(searchCfg.topK),
           rerank: searchCfg.rerank,
           style: searchCfg.style,
+          marks: Number(searchCfg.marks || 5),
           language: searchCfg.language,
           documentIds: selectedDocIds.length ? selectedDocIds : undefined,
           verify: true,
@@ -430,6 +543,7 @@ export default function App() {
                 ...m,
                 content: data.answer,
                 metrics: data.metrics,
+                followUps: data.followUps || [],
                 degraded: data.degraded,
                 degradedReasons: data.degradedReasons
               }
@@ -489,10 +603,10 @@ export default function App() {
   function handleTabKeyDown(e, idx) {
     if (e.key === 'ArrowRight') {
       e.preventDefault();
-      setActiveTab(TABS[(idx + 1) % TABS.length].id);
+      setActiveTab(PRIMARY_TABS[(idx + 1) % PRIMARY_TABS.length].id);
     } else if (e.key === 'ArrowLeft') {
       e.preventDefault();
-      setActiveTab(TABS[(idx - 1 + TABS.length) % TABS.length].id);
+      setActiveTab(PRIMARY_TABS[(idx - 1 + PRIMARY_TABS.length) % PRIMARY_TABS.length].id);
     }
   }
 
@@ -574,7 +688,11 @@ export default function App() {
         </form>
 
         <div className="section-header">
-          <span>{selectedDocIds.length === 0 ? `All documents (${docs.length})` : `Scoped (${selectedDocIds.length}/${docs.length})`}</span>
+          <span>
+            {selectedDocIds.length === 0
+              ? `Documents (${visibleDocs.length})`
+              : `Selected (${selectedDocIds.length}/${visibleDocs.length})`}
+          </span>
           {selectedDocIds.length > 0 && (
             <button className="btn btn-ghost btn-sm" onClick={() => setSelectedDocIds([])}>
               All documents
@@ -584,40 +702,46 @@ export default function App() {
 
         <div className="doc-list">
           {docsLoading ? (
-            <div className="skeleton" style={{ height: 48 }} />
-          ) : docs.length === 0 ? (
-            <p className="muted">No documents indexed yet.</p>
+            <>
+              <div className="skeleton" style={{ height: 48 }} />
+              <div className="skeleton" style={{ height: 48 }} />
+            </>
+          ) : visibleDocs.length === 0 ? (
+            <p className="muted">No documents uploaded yet.</p>
           ) : (
-            docs.map(doc => {
+            visibleDocs.map(doc => {
               const checked = selectedDocIds.includes(doc.document_id);
+              const sizeStr = formatFileSize(doc.file_size_bytes || doc.char_count);
               return (
                 <div key={doc.document_id} className="doc-row">
                   <div className="doc-row-top">
                     <span className="doc-name" title={doc.filename}>
                       <FileText size={14} style={{ verticalAlign: '-2px', marginRight: 6 }} />
-                      {doc.filename}
+                      {middleEllipsis(doc.filename, 26)}
                     </span>
                     <div className="row-gap" style={{ gap: 2 }}>
                       <button
                         className="icon-btn"
                         aria-label={`Summarize ${doc.filename}`}
-                        title="Summarize document"
+                        title="Summarize"
                         onClick={() => handleSummarizeDoc(doc.document_id)}
                       >
-                        <Sparkles size={14} />
+                        <List size={14} />
                       </button>
                       <button
                         className="icon-btn"
                         aria-label={`Delete ${doc.filename}`}
-                        title="Delete document"
-                        onClick={() => handleDeleteDoc(doc.document_id)}
+                        title="Delete"
+                        onClick={() => handleDeleteDoc(doc.document_id, doc.filename)}
                       >
                         <Trash2 size={14} />
                       </button>
                     </div>
                   </div>
                   <div className="doc-row-bottom">
-                    <span className="doc-meta">{doc.num_pages}p · {doc.chunk_count} chunks</span>
+                    <span className="doc-meta">
+                      {sizeStr ? `${sizeStr} · ` : ''}{doc.num_pages}p · {doc.chunk_count} chunks · Indexed
+                    </span>
                     <label className="chk-inline">
                       <input
                         type="checkbox"
@@ -673,18 +797,51 @@ export default function App() {
               <Menu size={16} />
             </button>
             <div className="tabs" role="tablist" aria-label="Workspace views">
-              {TABS.map((t, idx) => (
+              {PRIMARY_TABS.map((t, idx) => (
                 <button
                   key={t.id}
                   role="tab"
                   aria-selected={activeTab === t.id}
                   className={`tab-btn ${activeTab === t.id ? 'active' : ''}`}
-                  onClick={() => setActiveTab(t.id)}
+                  onClick={() => {
+                    setActiveTab(t.id);
+                    setShowInsightsMenu(false);
+                  }}
                   onKeyDown={e => handleTabKeyDown(e, idx)}
                 >
                   {t.label}
                 </button>
               ))}
+              <div className="popover-anchor">
+                <button
+                  type="button"
+                  className={`tab-btn ${INSIGHTS_TABS.some(t => t.id === activeTab) ? 'active' : ''}`}
+                  aria-expanded={showInsightsMenu}
+                  aria-haspopup="menu"
+                  onClick={() => setShowInsightsMenu(s => !s)}
+                >
+                  Project insights <ChevronDown size={13} style={{ verticalAlign: '-2px' }} />
+                </button>
+                {showInsightsMenu && (
+                  <div className="popover-menu" role="menu" style={{ top: 'calc(100% + 4px)', left: 0, right: 'auto' }}>
+                    {INSIGHTS_TABS.map(t => (
+                      <button
+                        key={t.id}
+                        type="button"
+                        role="menuitem"
+                        className={`btn btn-ghost btn-sm ${activeTab === t.id ? 'active' : ''}`}
+                        style={{ justifyContent: 'flex-start' }}
+                        onClick={() => {
+                          setActiveTab(t.id);
+                          setShowInsightsMenu(false);
+                        }}
+                      >
+                        {t.label}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
             </div>
           </div>
 
@@ -715,54 +872,104 @@ export default function App() {
               <div className="messages-inner">
                 {messages.length === 0 ? (
                   <div className="empty-state">
-                    <Sparkles size={24} />
-                    <h3>Ask grounded questions</h3>
+                    <FileText size={24} />
+                    <h3>Ask a question about your documents</h3>
                     <p className="muted">
-                      Every answer is grounded in your uploaded documents with page citations.
+                      Answers include page references you can open.
                     </p>
                     {!hasDocs && (
                       <button className="btn btn-primary" onClick={() => fileInputRef.current?.click()}>
                         <Upload size={14} /> Upload a document
                       </button>
                     )}
-                    <div className="example-list">
-                      {EXAMPLE_QUESTIONS.map(ex => (
-                        <button
-                          key={ex}
-                          className="btn full-width"
-                          style={{ justifyContent: 'flex-start' }}
-                          disabled={Boolean(composerDisabledReason)}
-                          title={composerDisabledReason || 'Run example question'}
-                          onClick={() => handleSendQuery(null, ex)}
-                        >
-                          {ex}
-                        </button>
-                      ))}
-                    </div>
+                    {hasDocs && docSuggestions.length > 0 && (
+                      <div className="example-list">
+                        {docSuggestions.map(ex => (
+                          <button
+                            key={ex}
+                            className="btn full-width"
+                            style={{ justifyContent: 'flex-start', textAlign: 'left' }}
+                            onClick={() => handleSendQuery(null, ex)}
+                          >
+                            {ex}
+                          </button>
+                        ))}
+                      </div>
+                    )}
                   </div>
                 ) : (
                   messages.map(msg => {
                     const showMet = Boolean(expandedMetrics[msg.id]);
+                    const uniqueCitations = dedupeChunksByFilePage(msg.retrievedChunks || []).slice(0, 5);
+                    const formattedContent = msg.role === 'assistant' && !msg.streaming
+                      ? formatInlineCitations(msg.content || '', uniqueCitations)
+                      : (msg.content || (msg.streaming ? 'Thinking...' : ''));
+                    const stageLat = msg.metrics?.latency || {};
+                    const stageEntries = [
+                      ['Rewrite', stageLat.rewrite || 0],
+                      ['Embed', stageLat.embedQuery || 0],
+                      ['Retrieve', stageLat.retrieve || 0],
+                      ['Grade', stageLat.grade || 0],
+                      ['Generate', stageLat.generate || 0],
+                      ['Guardrail', stageLat.guardrail || 0]
+                    ].filter(([, ms]) => ms > 0);
+                    const stageSum = stageEntries.reduce((s, [, ms]) => s + ms, 0) || 1;
                     return (
                       <div key={msg.id} className={`msg msg-${msg.role}`}>
                         {msg.role === 'assistant' && msg.wasRewritten && (
                           <div className="rewritten-note">Searched for: {msg.rewrittenQuery}</div>
                         )}
                         <div className="msg-body">
-                          <ReactMarkdown>{msg.content || (msg.streaming ? 'Thinking...' : '')}</ReactMarkdown>
+                          <ReactMarkdown
+                            components={{
+                              a: ({ href, children, ...props }) => {
+                                if (href && href.startsWith('#cite-')) {
+                                  const idx = Number(href.slice(6)) - 1;
+                                  const target = uniqueCitations[idx];
+                                  return (
+                                    <button
+                                      type="button"
+                                      className="citation-link"
+                                      onClick={() => target && setSourceDrawerChunk(target)}
+                                      title={target ? `${target.file}, p.${target.page}` : 'Open source'}
+                                    >
+                                      [{children}]
+                                    </button>
+                                  );
+                                }
+                                return <a href={href} target="_blank" rel="noreferrer" {...props}>{children}</a>;
+                              }
+                            }}
+                          >
+                            {formattedContent}
+                          </ReactMarkdown>
                         </div>
 
                         {msg.role === 'assistant' && !msg.streaming && (
                           <>
-                            {msg.retrievedChunks?.length > 0 && (
+                            {uniqueCitations.length > 0 && (
                               <div className="citation-row">
-                                {msg.retrievedChunks.slice(0, 5).map((c, idx) => (
+                                {uniqueCitations.map((c, idx) => (
                                   <button
                                     key={`${c.chunkId}-${idx}`}
                                     className="citation-chip"
                                     onClick={() => setSourceDrawerChunk(c)}
                                   >
-                                    {c.file} p.{c.page}
+                                    Source {idx + 1} - {c.file}, p.{c.page}
+                                  </button>
+                                ))}
+                              </div>
+                            )}
+
+                            {msg.followUps?.length > 0 && (
+                              <div className="followup-row">
+                                {msg.followUps.map((fu, idx) => (
+                                  <button
+                                    key={idx}
+                                    className="btn btn-sm"
+                                    onClick={() => handleSendQuery(null, fu)}
+                                  >
+                                    {fu}
                                   </button>
                                 ))}
                               </div>
@@ -843,10 +1050,37 @@ export default function App() {
                             </div>
 
                             {showMet && msg.metrics && (
-                              <div className="metrics-line">
-                                Latency: {fmtMs(msg.metrics.latency?.total)} | Sources: {msg.metrics.retrieval?.chunksRetrieved ?? 0} |
-                                Mode: {msg.metrics.retrieval?.mode} |
-                                Faithfulness: {msg.metrics.quality?.judged ? fmtPct(msg.metrics.quality.faithfulness) : 'not judged'}
+                              <div className="metrics-grid">
+                                <div className="metric-item">
+                                  <span className="metric-item-label">Time</span>
+                                  <span className="metric-item-val">{fmtMs(msg.metrics.latency?.total)}</span>
+                                </div>
+                                <div className="metric-item">
+                                  <span className="metric-item-label">Sources</span>
+                                  <span className="metric-item-val">{msg.metrics.retrieval?.chunksRetrieved ?? 0}</span>
+                                </div>
+                                <div className="metric-item">
+                                  <span className="metric-item-label">Method</span>
+                                  <span className="metric-item-val">{msg.metrics.retrieval?.mode}</span>
+                                </div>
+                                <div className="metric-item">
+                                  <span className="metric-item-label">Faithfulness</span>
+                                  <span className="metric-item-val">
+                                    {msg.metrics.quality?.judged ? fmtPct(msg.metrics.quality.faithfulness) : 'Not judged'}
+                                  </span>
+                                </div>
+                                {stageEntries.length > 0 && (
+                                  <div className="stage-bar" title={stageEntries.map(([k, v]) => `${k}: ${v}ms`).join(' · ')}>
+                                    {stageEntries.map(([label, ms]) => (
+                                      <div
+                                        key={label}
+                                        className="stage-seg"
+                                        style={{ width: `${Math.max(4, Math.round((ms / stageSum) * 100))}%` }}
+                                        title={`${label}: ${ms} ms`}
+                                      />
+                                    ))}
+                                  </div>
+                                )}
                               </div>
                             )}
                           </>
@@ -874,7 +1108,7 @@ export default function App() {
                       <SlidersHorizontal size={13} /> Search settings
                     </button>
                     <span className="badge badge-accent">
-                      {searchCfg.mode} · Top {searchCfg.topK}{searchCfg.rerank ? ' · Rerank' : ''}
+                      {searchCfg.mode === 'hybrid' ? 'Smart' : searchCfg.mode === 'keyword' ? 'Exact' : 'Meaning'} · {searchCfg.topK}p{searchCfg.rerank ? ' · Rerank' : ''}
                     </span>
 
                     {showSearchPopover && (
@@ -891,21 +1125,21 @@ export default function App() {
                         </div>
 
                         <div className="popover-field">
-                          <label htmlFor="cfg-mode">Mode</label>
+                          <label htmlFor="cfg-mode">Search method</label>
                           <select
                             id="cfg-mode"
                             value={searchCfg.mode}
                             onChange={e => setSearchCfg(c => ({ ...c, mode: e.target.value }))}
                           >
-                            <option value="hybrid">Hybrid (BM25 + Semantic RRF)</option>
-                            <option value="semantic">Semantic (Dense Cosine)</option>
-                            <option value="keyword">Keyword (BM25)</option>
+                            <option value="hybrid">Smart (recommended)</option>
+                            <option value="keyword">Exact words</option>
+                            <option value="semantic">By meaning</option>
                           </select>
-                          <span className="help-text">Combines lexical and vector search by default.</span>
+                          <span className="help-text">Combines exact-word and meaning search by default.</span>
                         </div>
 
                         <div className="popover-field">
-                          <label htmlFor="cfg-topk">Top K</label>
+                          <label htmlFor="cfg-topk">Pages to use</label>
                           <input
                             id="cfg-topk"
                             type="number"
@@ -914,37 +1148,12 @@ export default function App() {
                             value={searchCfg.topK}
                             onChange={e => setSearchCfg(c => ({ ...c, topK: Number(e.target.value) || 5 }))}
                           />
-                          <span className="help-text">Number of chunks passed to generation.</span>
-                        </div>
-
-                        <div className="popover-field">
-                          <label className="chk-inline">
-                            <input
-                              type="checkbox"
-                              checked={searchCfg.rerank}
-                              onChange={e => setSearchCfg(c => ({ ...c, rerank: e.target.checked }))}
-                            />
-                            LLM Rerank
-                          </label>
-                          <span className="help-text">Scores top candidates in one Gemini batch call.</span>
-                        </div>
-
-                        <div className="popover-field">
-                          <label htmlFor="cfg-fusion">Fusion</label>
-                          <select
-                            id="cfg-fusion"
-                            value={searchCfg.fusionMethod}
-                            onChange={e => setSearchCfg(c => ({ ...c, fusionMethod: e.target.value }))}
-                          >
-                            <option value="rrf">RRF (Default)</option>
-                            <option value="weighted">Weighted Alpha</option>
-                          </select>
-                          <span className="help-text">Rank fusion method when mode is Hybrid.</span>
+                          <span className="help-text">Number of passages passed to answer generation.</span>
                         </div>
 
                         <div className="row-gap">
                           <div className="popover-field" style={{ flex: 1 }}>
-                            <label htmlFor="cfg-style">Style</label>
+                            <label htmlFor="cfg-style">Answer style</label>
                             <select
                               id="cfg-style"
                               value={searchCfg.style}
@@ -956,6 +1165,20 @@ export default function App() {
                               <option value="exam">Exam</option>
                             </select>
                           </div>
+                          {searchCfg.style === 'exam' && (
+                            <div className="popover-field" style={{ width: 84 }}>
+                              <label htmlFor="cfg-marks">Marks</label>
+                              <select
+                                id="cfg-marks"
+                                value={searchCfg.marks}
+                                onChange={e => setSearchCfg(c => ({ ...c, marks: Number(e.target.value) }))}
+                              >
+                                <option value={2}>2</option>
+                                <option value={5}>5</option>
+                                <option value={10}>10</option>
+                              </select>
+                            </div>
+                          )}
                           <div className="popover-field" style={{ flex: 1 }}>
                             <label htmlFor="cfg-lang">Language</label>
                             <select
@@ -969,6 +1192,49 @@ export default function App() {
                             </select>
                           </div>
                         </div>
+
+                        <details className="advanced-acc">
+                          <summary>Advanced</summary>
+                          <div style={{ display: 'flex', flexDirection: 'column', gap: 10, marginTop: 8 }}>
+                            <div className="popover-field">
+                              <label htmlFor="cfg-fusion">Fusion</label>
+                              <select
+                                id="cfg-fusion"
+                                value={searchCfg.fusionMethod}
+                                onChange={e => setSearchCfg(c => ({ ...c, fusionMethod: e.target.value }))}
+                              >
+                                <option value="rrf">Combines exact-word and meaning search</option>
+                                <option value="weighted">Weighted balance</option>
+                              </select>
+                              <span className="help-text">How smart search merges keyword and meaning ranks.</span>
+                            </div>
+                            {searchCfg.fusionMethod === 'weighted' && (
+                              <div className="popover-field">
+                                <label htmlFor="cfg-alpha">Meaning weight ({searchCfg.alpha})</label>
+                                <input
+                                  id="cfg-alpha"
+                                  type="range"
+                                  min="0"
+                                  max="1"
+                                  step="0.1"
+                                  value={searchCfg.alpha}
+                                  onChange={e => setSearchCfg(c => ({ ...c, alpha: Number(e.target.value) }))}
+                                />
+                              </div>
+                            )}
+                            <div className="popover-field">
+                              <label className="chk-row-aligned">
+                                <span>LLM reranking</span>
+                                <input
+                                  type="checkbox"
+                                  checked={searchCfg.rerank}
+                                  onChange={e => setSearchCfg(c => ({ ...c, rerank: e.target.checked }))}
+                                />
+                              </label>
+                              <span className="help-text">Re-scores top candidates in one Gemini batch call.</span>
+                            </div>
+                          </div>
+                        </details>
                       </div>
                     )}
                   </div>
@@ -1022,8 +1288,8 @@ export default function App() {
                     ref={textareaRef}
                     rows={1}
                     className="composer-textarea"
-                    aria-label="Ask a question"
-                    placeholder={composerDisabledReason || 'Ask a question... (Enter to send, Shift+Enter for newline)'}
+                    aria-label="Ask a question about your documents"
+                    placeholder="Ask a question about your documents"
                     value={question}
                     disabled={Boolean(composerDisabledReason)}
                     onChange={e => {
@@ -1102,6 +1368,7 @@ export default function App() {
                   tracesData={tracesData}
                   tracesLoading={tracesLoading}
                   tracesError={tracesError}
+                  adminRequired={adminRequired}
                   hasAdminToken={Boolean(getStoredAdminToken())}
                   onSaveAdminToken={tok => {
                     setStoredAdminToken(tok);
@@ -1130,7 +1397,7 @@ export default function App() {
               <span className="badge">Score: {Number(sourceDrawerChunk.fusedScore ?? sourceDrawerChunk.similarity ?? 0).toFixed(4)}</span>
             </div>
             <p style={{ whiteSpace: 'pre-wrap', margin: 0, fontSize: 14 }}>
-              {sourceDrawerChunk.text || sourceDrawerChunk.content}
+              {highlightKeywords(sourceDrawerChunk.text || sourceDrawerChunk.content, sourceDrawerChunk.matchedKeywords)}
             </p>
           </aside>
         </div>
@@ -1173,16 +1440,18 @@ export default function App() {
                 placeholder="AIza..."
               />
             </div>
-            <div className="field-group">
-              <label htmlFor="settings-admin-token">Admin Token (for Traces)</label>
-              <input
-                id="settings-admin-token"
-                type="password"
-                value={adminTokenInput}
-                onChange={e => setAdminTokenInput(e.target.value)}
-                placeholder="ADMIN_TOKEN"
-              />
-            </div>
+            {adminRequired && (
+              <div className="field-group">
+                <label htmlFor="settings-admin-token">Admin Token (for Traces)</label>
+                <input
+                  id="settings-admin-token"
+                  type="password"
+                  value={adminTokenInput}
+                  onChange={e => setAdminTokenInput(e.target.value)}
+                  placeholder="ADMIN_TOKEN"
+                />
+              </div>
+            )}
             {keyStatus && <p className="muted">{keyStatus}</p>}
             <div className="row-between">
               <button type="button" className="btn" onClick={() => setShowSettings(false)}>Close</button>
@@ -1197,6 +1466,17 @@ export default function App() {
           {toasts.map(t => (
             <div key={t.id} className={`toast ${t.type}`}>
               <span>{t.message}</span>
+              {t.actionLabel && t.onAction && (
+                <button
+                  className="btn btn-sm"
+                  onClick={() => {
+                    t.onAction();
+                    setToasts(prev => prev.filter(x => x.id !== t.id));
+                  }}
+                >
+                  {t.actionLabel}
+                </button>
+              )}
               <button
                 className="icon-btn"
                 aria-label="Dismiss notification"

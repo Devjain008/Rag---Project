@@ -360,8 +360,6 @@ label {
   font-size: var(--text-xs);
   font-weight: 600;
   color: var(--text-secondary);
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
 }
 
 .doc-list {
@@ -904,6 +902,100 @@ label {
   margin-top: 2px;
 }
 
+.metrics-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  margin-top: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  font-size: var(--text-xs);
+}
+
+.metric-item {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.metric-item-label {
+  color: var(--text-secondary);
+}
+
+.metric-item-val {
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.stage-bar {
+  display: flex;
+  height: 6px;
+  border-radius: 3px;
+  overflow: hidden;
+  background: var(--bg-elevated);
+  margin-top: var(--space-2);
+  width: 100%;
+}
+
+.stage-seg {
+  height: 100%;
+  background: var(--accent);
+  border-right: 1px solid var(--bg-surface);
+}
+
+.chk-row-aligned {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  font-size: var(--text-sm);
+  cursor: pointer;
+}
+
+.advanced-acc {
+  border-top: 1px solid var(--border-subtle);
+  padding-top: var(--space-2);
+}
+
+.advanced-acc summary {
+  cursor: pointer;
+  font-size: var(--text-xs);
+  font-weight: 600;
+  color: var(--text-secondary);
+  user-select: none;
+}
+
+.citation-link {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 4px;
+  margin: 0 2px;
+  border-radius: 4px;
+  border: 1px solid var(--border-strong);
+  background: var(--accent-subtle);
+  color: var(--accent);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.highlight-kw {
+  background: var(--accent-subtle);
+  color: var(--text-primary);
+  padding: 0 2px;
+  border-radius: 2px;
+  font-weight: 600;
+}
+
+.followup-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+  margin-top: var(--space-2);
+}
+
 /* Responsive Rules LAST */
 @media (max-width: 768px) {
   .mobile-only {
@@ -944,6 +1036,11 @@ label {
 @media (max-width: 420px) {
   .key-chip-label {
     display: none;
+  }
+
+  .tab-btn {
+    padding: 4px 8px;
+    font-size: 13px;
   }
 
   .msg-user {

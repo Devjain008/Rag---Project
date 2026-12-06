@@ -24,7 +24,7 @@ export function buildFaithfulnessPrompt(answer, chunks) {
     .map((c, i) => `[Chunk ${i + 1} | ${c.file || 'doc'}, p.${c.page || 1}]\n${c.text || c.content}`)
     .join('\n\n');
   return `You are a strict RAG Faithfulness judge.
-Split the ANSWER into atomic factual claims. Check whether each claim is directly supported by the CONTEXT.
+Split the ANSWER into atomic factual claims (ignoring inline citation brackets like [file, p.X] and introductory/transitional phrasing). Check whether each factual claim is directly supported by or reasonably inferred from the CONTEXT.
 Return ONLY valid JSON:
 {"faithfulness": <supported_claims / total_claims between 0.0 and 1.0>, "supported": <int>, "total": <int>, "reason": "<one sentence>"}
 

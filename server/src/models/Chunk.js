@@ -1,86 +1,63 @@
 import mongoose from 'mongoose';
-import { dbState, getFallbackStore, scheduleSave } from '../db/connection.js';
 
-export function floatsToBuffer(arr = []) {
-  const f32 = new Float32Array(arr);
+function floatsToBuffer(vec) {
+  if (Buffer.isBuffer(vec)) return vec;
+  const f32 = vec instanceof Float32Array ? vec : new Float32Array(vec || []);
   return Buffer.from(f32.buffer, f32.byteOffset, f32.byteLength);
 }
 
-export function bufferToFloats(buf) {
+function bufferToFloats(buf) {
   if (!buf) return [];
   if (Array.isArray(buf)) return buf;
-  if (typeof buf === 'string') {
-    const raw = Buffer.from(buf, 'base64');
-    return Array.from(new Float32Array(raw.buffer, raw.byteOffset, raw.byteLength / 4));
-  }
+  if (buf instanceof Float32Array) return Array.from(buf);
   const b = Buffer.isBuffer(buf) ? buf : Buffer.from(buf.buffer || buf);
-  return Array.from(new Float32Array(b.buffer, b.byteOffset, b.byteLength / 4));
+  const view = new Float32Array(b.buffer, b.byteOffset, Math.floor(b.byteLength / 4));
+  return Array.from(view);
 }
 
-const ChunkSchema = new mongoose.Schema({
-  chunkId: { type: String, required: true, unique: true, index: true },
-  documentId: { type: String, required: true, index: true },
-  ownerId: { type: String, default: 'default', index: true },
-  filename: { type: String, required: true },
-  chunkIndex: { type: Number, required: true },
-  page: { type: Number, default: 1 },
-  section: { type: String, default: '' },
-  type: { type: String, default: 'text' },
-  content: { type: String, required: true },
-  charCount: { type: Number, default: 0 },
-  embedding: { type: Buffer, required: true },
-  embeddingModel: { type: String, default: 'gemini-embedding-001' },
-  embeddingDim: { type: Number, default: 768 },
-  metadata: { type: mongoose.Schema.Types.Mixed, default: {} }
-});
+const chunkSchema = new mongoose.Schema(
+  {
+    chunkId: { type: String, required: true, unique: true, index: true },
+    documentId: { type: String, required: true, index: true },
+    ownerId: { type: String, default: 'default', index: true },
+    chunkIndex: { type: Number, required: true },
+    page: { type: Number, default: 1 },
+    section: { type: String, default: 'general' },
+    type: { type: String, default: 'text' },
+    content: { type: String, required: true },
+    charCount: { type: Number, default: 0 },
+    embedding: { type: Buffer, required: true },
+    embeddingModel: { type: String, default: 'gemini-embedding-001' },
+    embeddingDim: { type: Number, default: 768 },
+    metadata: { type: mongoose.Schema.Types.Mixed, default: {} }
+  },
+  { timestamps: true }
+);
 
-const MongooseChunk = mongoose.models.Chunk || mongoose.model('Chunk', ChunkSchema);
+const ChunkDoc = mongoose.models.Chunk || mongoose.model('Chunk', chunkSchema);
 
 export const ChunkModel = {
   async insertMany(chunks = []) {
-    if (!chunks || chunks.length === 0) return [];
-    if (dbState.mode === 'mongodb') {
-      const docs = chunks.map(c => ({
-        ...c,
-        embedding: Buffer.isBuffer(c.embedding) ? c.embedding : floatsToBuffer(c.embedding)
-      }));
-      await MongooseChunk.insertMany(docs, { ordered: false });
-      return chunks;
-    }
-    const store = getFallbackStore();
-    for (const c of chunks) {
-      const encoded = Array.isArray(c.embedding)
-        ? floatsToBuffer(c.embedding).toString('base64')
-        : Buffer.isBuffer(c.embedding)
-          ? c.embedding.toString('base64')
-          : c.embedding;
-      store.chunks.push({ ...c, embedding: encoded });
-    }
-    scheduleSave('chunks');
+    if (!chunks.length) return [];
+    const docs = chunks.map(c => ({
+      ...c,
+      embedding: floatsToBuffer(c.embedding)
+    }));
+    await ChunkDoc.insertMany(docs, { ordered: false });
     return chunks;
   },
 
   async findByQuery(query = {}) {
-    if (dbState.mode === 'mongodb') {
-      const rows = await MongooseChunk.find(query).lean();
-      return rows.map(r => ({ ...r, embedding: bufferToFloats(r.embedding) }));
-    }
-    const store = getFallbackStore();
-    return store.chunks
-      .filter(c => Object.entries(query).every(([k, v]) => c[k] === v))
-      .map(c => ({ ...c, embedding: bufferToFloats(c.embedding) }));
+    const rows = await ChunkDoc.find(query).sort({ chunkIndex: 1 }).lean();
+    return rows.map(r => ({
+      ...r,
+      embedding: bufferToFloats(r.embedding)
+    }));
   },
 
-  async deleteByDocumentId(documentId) {
-    if (dbState.mode === 'mongodb') {
-      const res = await MongooseChunk.deleteMany({ documentId });
-      return { deletedCount: res.deletedCount || 0 };
-    }
-    const store = getFallbackStore();
-    const before = store.chunks.length;
-    store.chunks = store.chunks.filter(c => c.documentId !== documentId);
-    const deletedCount = before - store.chunks.length;
-    if (deletedCount > 0) scheduleSave('chunks');
-    return { deletedCount };
+  async deleteByDocumentId(documentId, ownerId = null) {
+    const query = ownerId ? { documentId, ownerId } : { documentId };
+    const res = await ChunkDoc.deleteMany(query);
+    return { deletedCount: res.deletedCount || 0 };
   }
 };

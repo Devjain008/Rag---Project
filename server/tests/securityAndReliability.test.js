@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeAll, afterEach, vi } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, afterEach, vi } from 'vitest';
 import request from 'supertest';
 import PDFDocument from 'pdfkit';
 import { installGeminiFetchMock } from './fixtures/mockGeminiFetch.js';
@@ -53,7 +53,6 @@ vi.mock('@google/generative-ai', () => ({
 }));
 
 import { createApp } from '../src/app.js';
-import { connectDatabase } from '../src/db/connection.js';
 import { vectorStore } from '../src/vectorstore/index.js';
 import { BM25Index } from '../src/vectorstore/bm25.js';
 import { WebLoader } from '../src/loaders/webLoader.js';
@@ -61,6 +60,7 @@ import { DocumentSummarizer } from '../src/rag/summarizer.js';
 import { DocumentModel } from '../src/models/Document.js';
 import { ChunkModel } from '../src/models/Chunk.js';
 import { env } from '../src/config/env.js';
+import { startTestMongo, stopTestMongo } from './fixtures/mongoTestHelper.js';
 
 const ADMIN_TOKEN = 'test-admin-secret';
 let app;
@@ -69,9 +69,13 @@ beforeAll(async () => {
   installGeminiFetchMock();
   process.env.GEMINI_API_KEY = 'test-gemini-key';
   env.ADMIN_TOKEN = ADMIN_TOKEN;
-  await connectDatabase();
+  await startTestMongo();
   await vectorStore.initFromDatabase();
   app = createApp();
+}, 30000);
+
+afterAll(async () => {
+  await stopTestMongo();
 });
 
 afterEach(async () => {
@@ -118,13 +122,13 @@ describe('P0/P1 Security, Storage, Summary, Guardrail & Multilingual Tests', () 
     });
 
     const up = await request(app)
-      .post('/api/ingest/file')
+      .post('/api/ingest/files')
       .set('x-owner-id', 'owner-400p')
-      .attach('file', pdfBuffer, { filename: 'large_400p.pdf', contentType: 'application/pdf' });
+      .attach('files', pdfBuffer, { filename: 'large_400p.pdf', contentType: 'application/pdf' });
 
     expect(up.status).toBe(200);
-    expect(up.body.data.num_pages).toBe(400);
-    expect(up.body.data.num_chunks).toBe(400);
+    expect(up.body.data.results[0].pages).toBe(400);
+    expect(up.body.data.results[0].chunks).toBe(400);
 
     const listRes = await request(app).get('/api/documents').set('x-owner-id', 'owner-400p');
     expect(listRes.status).toBe(200);
@@ -174,9 +178,6 @@ describe('P0/P1 Security, Storage, Summary, Guardrail & Multilingual Tests', () 
     const tracesNoAuth = await request(app).get('/api/traces');
     expect(tracesNoAuth.status).toBe(401);
 
-    const applyNoAuth = await request(app).post('/api/experiments/apply-config').send({ config: { topK: 4 } });
-    expect(applyNoAuth.status).toBe(401);
-
     const tracesOk = await request(app).get('/api/traces').set('x-admin-token', ADMIN_TOKEN);
     expect(tracesOk.status).toBe(200);
   });
@@ -196,39 +197,41 @@ describe('P0/P1 Security, Storage, Summary, Guardrail & Multilingual Tests', () 
       question: 'Does lossless compression lose data?',
       mode: 'keyword',
       documentIds: [docId],
-      runJudge: false
+      verify: false
     });
     expect(q.status).toBe(200);
     expect(q.body.data.refused).toBe(false);
     expect(q.body.data.answer).toContain('no information');
   });
 
-  it('P0-8: /compare (runJudge: false) does not poison cache for /query (runJudge: true)', async () => {
+  it('P0-8 & Step 3: verify=false skips judge by default, verify=true runs judge + followUps', async () => {
     const up = await request(app)
       .post('/api/ingest/url')
       .send({
-        title: 'Cache Isolation Doc',
+        title: 'Verify Flag Doc',
         content: 'Raft uses randomized election timeouts between 150ms and 300ms.',
         source_type: 'text'
       });
     expect(up.status).toBe(201);
     const docId = up.body.data.document_id;
 
-    const cmp = await request(app).post('/api/compare').send({
+    const qDefault = await request(app).post('/api/query').send({
       question: 'What election timeout does Raft use?',
+      mode: 'hybrid',
       documentIds: [docId]
     });
-    expect(cmp.status).toBe(200);
+    expect(qDefault.status).toBe(200);
+    expect(qDefault.body.data.metrics.quality.judged).toBe(false);
 
-    const q = await request(app).post('/api/query').send({
+    const qVerified = await request(app).post('/api/query').send({
       question: 'What election timeout does Raft use?',
       mode: 'hybrid',
       documentIds: [docId],
-      runJudge: true
+      verify: true
     });
-    expect(q.status).toBe(200);
-    expect(q.body.data.metrics.quality.judged).toBe(true);
-    expect(q.body.data.metrics.quality.faithfulness).toBeGreaterThan(0.8);
+    expect(qVerified.status).toBe(200);
+    expect(qVerified.body.data.metrics.quality.judged).toBe(true);
+    expect(qVerified.body.data.metrics.quality.faithfulness).toBeGreaterThan(0.8);
   });
 
   it('P1-2: BM25 tokenizes Unicode Devanagari (Hindi) text and retrieves matching chunks', () => {

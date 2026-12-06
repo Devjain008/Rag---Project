@@ -11,7 +11,7 @@ import {
   parseStructuredGenerationJson
 } from './prompts.js';
 import { estimateTokens, calculateEstimatedCost } from './metrics.js';
-import { rewriteFollowUpQuery, expandMultiQuery } from './queryRewriter.js';
+import { rewriteFollowUpQuery } from './queryRewriter.js';
 import { rerankCandidates } from './reranker.js';
 import {
   judgeFaithfulness,
@@ -19,12 +19,10 @@ import {
 } from '../eval/judges/ragasJudges.js';
 import {
   embeddingCache,
-  answerCache,
-  normalizeQueryText,
-  buildAnswerCacheKey
+  normalizeQueryText
 } from '../cache/queryCache.js';
 import { createTraceId, saveTrace } from '../observability/traceStore.js';
-import { getRuntimeSettings } from '../config/runtimeConfig.js';
+import { RAG_CONFIG } from '../config/ragConfig.js';
 import { env } from '../config/env.js';
 import { logger } from '../utils/logger.js';
 
@@ -37,14 +35,12 @@ const RAGGraphAnnotation = Annotation.Root({
   question: Annotation({ reducer: replaceReducer }),
   rewrittenQuery: Annotation({ reducer: replaceReducer }),
   wasRewritten: Annotation({ reducer: replaceReducer }),
-  searchQueries: Annotation({ reducer: replaceReducer }),
   history: Annotation({ reducer: replaceReducer }),
   mode: Annotation({ reducer: replaceReducer }),
   fusionMethod: Annotation({ reducer: replaceReducer }),
   alpha: Annotation({ reducer: replaceReducer }),
   topK: Annotation({ reducer: replaceReducer }),
   enableRerank: Annotation({ reducer: replaceReducer }),
-  multiQuery: Annotation({ reducer: replaceReducer }),
   style: Annotation({ reducer: replaceReducer }),
   marks: Annotation({ reducer: replaceReducer }),
   language: Annotation({ reducer: replaceReducer }),
@@ -53,8 +49,7 @@ const RAGGraphAnnotation = Annotation.Root({
   pageMax: Annotation({ reducer: replaceReducer }),
   fileTypes: Annotation({ reducer: replaceReducer }),
   faithfulnessThreshold: Annotation({ reducer: replaceReducer }),
-  runJudge: Annotation({ reducer: replaceReducer }),
-  includeFollowUps: Annotation({ reducer: replaceReducer }),
+  verify: Annotation({ reducer: replaceReducer }),
   regeneratedOnce: Annotation({ reducer: replaceReducer }),
   queryEmbedding: Annotation({ reducer: replaceReducer }),
   retrievedDocuments: Annotation({ reducer: replaceReducer }),
@@ -163,24 +158,10 @@ export class RAGStateGraph {
       nextDegradedReasons.push(rewriteRes.degradedReason || 'rewrite_fallback');
     }
 
-    let searchQueries = [rewriteRes.rewrittenQuery];
-    if (state.multiQuery) {
-      const expanded = await expandMultiQuery(rewriteRes.rewrittenQuery, {
-        apiKey: key,
-        modelName: this.modelName
-      });
-      if (expanded.degraded) {
-        degraded = true;
-        nextDegradedReasons.push(expanded.degradedReason || 'multiquery_fallback');
-      }
-      searchQueries = expanded;
-    }
-
     const duration = Date.now() - start;
     return {
       rewrittenQuery: rewriteRes.rewrittenQuery,
       wasRewritten: rewriteRes.wasRewritten,
-      searchQueries,
       degraded,
       degradedReasons: nextDegradedReasons,
       stageLatency: { ...state.stageLatency, rewrite: duration },
@@ -190,7 +171,7 @@ export class RAGStateGraph {
           node: 'REWRITE',
           description: rewriteRes.wasRewritten
             ? `Rewrote follow-up to "${rewriteRes.rewrittenQuery}"`
-            : `Standalone query (${searchQueries.length} search query)`,
+            : 'Standalone query',
           durationMs: duration,
           timestamp: Date.now()
         }
@@ -201,82 +182,34 @@ export class RAGStateGraph {
   async retrieveNode(state) {
     const embedStart = Date.now();
     const key = this._resolveApiKey(state.apiKey);
-    const queries = state.searchQueries || [state.rewrittenQuery || state.question];
-    const queryEmbeddings = [];
-    for (const q of queries) {
-      if (state.mode === 'keyword') {
-        queryEmbeddings.push(null);
-      } else {
-        const { vector } = await this._getQueryEmbedding(q, key);
-        queryEmbeddings.push(vector);
-      }
+    const queryText = state.rewrittenQuery || state.question;
+    let queryEmbedding = null;
+    if (state.mode !== 'keyword') {
+      const { vector } = await this._getQueryEmbedding(queryText, key);
+      queryEmbedding = vector;
     }
     const embedQueryMs = Date.now() - embedStart;
 
     const retrieveStart = Date.now();
-    const useRerank = state.enableRerank ?? state.rerank;
-    const candidateLimit = useRerank ? Math.max(20, state.topK * 3) : state.topK;
-    let retrievedDocuments = [];
+    const candidateLimit = state.enableRerank ? Math.max(20, state.topK * 3) : state.topK;
 
-    if (queries.length === 1) {
-      retrievedDocuments = await vectorStore.search({
-        queryEmbedding: queryEmbeddings[0],
-        queryText: queries[0],
-        mode: state.mode,
-        fusionMethod: state.fusionMethod,
-        alpha: state.alpha,
-        topK: candidateLimit,
-        rerank: false,
-        ownerId: state.ownerId || 'default',
-        documentIds: state.documentIds,
-        pageMin: state.pageMin,
-        pageMax: state.pageMax,
-        fileTypes: state.fileTypes
-      });
-    } else {
-      const perQueryLists = await Promise.all(
-        queries.map((q, idx) =>
-          vectorStore.search({
-            queryEmbedding: queryEmbeddings[idx],
-            queryText: q,
-            mode: state.mode,
-            fusionMethod: state.fusionMethod,
-            alpha: state.alpha,
-            topK: candidateLimit,
-            rerank: false,
-            ownerId: state.ownerId || 'default',
-            documentIds: state.documentIds,
-            pageMin: state.pageMin,
-            pageMax: state.pageMax,
-            fileTypes: state.fileTypes
-          })
-        )
-      );
-
-      const scoreMap = new Map();
-      const itemMap = new Map();
-      const kRrf = 60;
-      for (const list of perQueryLists) {
-        list.forEach((item, rankIdx) => {
-          const prev = scoreMap.get(item.chunkId) || 0;
-          scoreMap.set(item.chunkId, prev + 1 / (kRrf + rankIdx + 1));
-          if (!itemMap.has(item.chunkId)) itemMap.set(item.chunkId, item);
-        });
-      }
-      const maxTheoretical = perQueryLists.length / (kRrf + 1);
-      retrievedDocuments = Array.from(itemMap.values())
-        .map(item => {
-          const fused = Number(Math.min(1, (scoreMap.get(item.chunkId) || 0) / maxTheoretical).toFixed(4));
-          return { ...item, fusedScore: fused, similarity: fused };
-        })
-        .sort((a, b) => b.fusedScore - a.fusedScore)
-        .slice(0, candidateLimit)
-        .map((c, idx) => ({ ...c, rank: idx + 1 }));
-    }
+    const retrievedDocuments = await vectorStore.search({
+      queryEmbedding,
+      queryText,
+      mode: state.mode,
+      fusionMethod: state.fusionMethod,
+      alpha: state.alpha,
+      topK: candidateLimit,
+      ownerId: state.ownerId || 'default',
+      documentIds: state.documentIds,
+      pageMin: state.pageMin,
+      pageMax: state.pageMax,
+      fileTypes: state.fileTypes
+    });
 
     const retrieveMs = Date.now() - retrieveStart;
     return {
-      queryEmbedding: queryEmbeddings[0],
+      queryEmbedding,
       retrievedDocuments,
       stageLatency: {
         ...state.stageLatency,
@@ -297,8 +230,7 @@ export class RAGStateGraph {
 
   async rerankNode(state) {
     const start = Date.now();
-    const useRerank = state.enableRerank ?? state.rerank;
-    if (!useRerank || !state.retrievedDocuments || state.retrievedDocuments.length === 0) {
+    if (!state.enableRerank || !state.retrievedDocuments || state.retrievedDocuments.length === 0) {
       return {
         stageLatency: { ...state.stageLatency, rerank: 0 }
       };
@@ -338,13 +270,6 @@ export class RAGStateGraph {
 
   async gradeDocumentsNode(state) {
     const start = Date.now();
-    const cfg = getRuntimeSettings();
-    const semThresh = cfg.semanticThreshold ?? 0.35;
-    const bm25Thresh = cfg.keywordBm25Threshold ?? 0.1;
-    const hybSemThresh = cfg.hybridMinSemantic ?? 0.25;
-    const hybBm25Thresh = cfg.hybridMinBm25 ?? 0.1;
-    const hybFusedThresh = cfg.hybridMinFused ?? 0.008;
-
     const graded = (state.retrievedDocuments || []).map(doc => {
       let used = false;
       const sem = doc.semanticScore || 0;
@@ -353,13 +278,13 @@ export class RAGStateGraph {
       const hasKwMatch = (doc.matchedKeywords?.length || 0) >= 1;
 
       if (state.mode === 'keyword') {
-        used = (bm25Norm >= bm25Thresh || rawBm25 >= 1.5) && hasKwMatch;
+        used = (bm25Norm >= RAG_CONFIG.keywordBm25Threshold || rawBm25 >= 1.5) && hasKwMatch;
       } else if (state.mode === 'semantic') {
-        used = sem >= semThresh;
+        used = sem >= RAG_CONFIG.semanticThreshold;
       } else {
-        const hasSemanticSignal = sem >= hybSemThresh;
-        const hasKeywordSignal = (bm25Norm >= hybBm25Thresh || rawBm25 >= 1.8) && hasKwMatch;
-        used = (hasSemanticSignal || hasKeywordSignal) && (doc.fusedScore || 0) >= hybFusedThresh;
+        const hasSemanticSignal = sem >= RAG_CONFIG.hybridMinSemantic;
+        const hasKeywordSignal = (bm25Norm >= RAG_CONFIG.hybridMinBm25 || rawBm25 >= 1.8) && hasKwMatch;
+        used = (hasSemanticSignal || hasKeywordSignal) && (doc.fusedScore || 0) >= RAG_CONFIG.hybridMinFused;
       }
       return { ...doc, used };
     });
@@ -526,7 +451,7 @@ export class RAGStateGraph {
 
   async guardrailCheckNode(state, options = {}) {
     const start = Date.now();
-    const runJudge = options.runJudge ?? Boolean(state.runJudge);
+    const runVerify = options.verify ?? Boolean(state.verify);
     const key = this._resolveApiKey(state.apiKey);
 
     let answer = state.answer || REFUSAL_MESSAGE;
@@ -545,11 +470,11 @@ export class RAGStateGraph {
 
     let isFound = !indicatesNotFound && Boolean(state.hasRelevantContext);
     let refused = !isFound;
-    let faithfulness = refused ? 1.0 : 1.0;
-    let answerRelevancy = refused ? 1.0 : 1.0;
-    let judgeReason = refused ? 'Grounded refusal' : 'Judge skipped (runJudge=false)';
+    let faithfulness = 1.0;
+    let answerRelevancy = 1.0;
+    let judgeReason = refused ? 'Grounded refusal' : 'Verification skipped (verify=false)';
 
-    if (!refused && runJudge) {
+    if (!refused && runVerify) {
       try {
         const faith = await judgeFaithfulness({
           question: state.question,
@@ -607,27 +532,6 @@ export class RAGStateGraph {
       }
     }
 
-    let followUps = state.followUps || [];
-    if (!refused && state.includeFollowUps && key && !state.abortSignal?.aborted) {
-      try {
-        const llm = this.getLLM(key);
-        const ctx = formatContextExcerpts(state.gradedDocuments);
-        const fuRes = await llm.generateContent(buildFollowUpPrompt(state.question, answer, ctx));
-        const match = fuRes.response.text().match(/\{[\s\S]*\}/);
-        if (match) {
-          const parsed = JSON.parse(match[0]);
-          if (Array.isArray(parsed.followUps)) {
-            followUps = parsed.followUps.slice(0, 3);
-          }
-        }
-      } catch (err) {
-        logger.warn({ err: err.message }, 'Follow-up generation failed');
-        degraded = true;
-        nextReasons.push(`followups_failed: ${err.message}`);
-        followUps = [];
-      }
-    }
-
     const duration = Date.now() - start;
     return {
       answer,
@@ -640,7 +544,7 @@ export class RAGStateGraph {
       faithfulness,
       answerRelevancy,
       judgeReason,
-      followUps,
+      followUps: [],
       degraded,
       degradedReasons: nextReasons,
       stageLatency: { ...state.stageLatency, guardrail: duration },
@@ -649,7 +553,7 @@ export class RAGStateGraph {
         {
           node: 'GUARDRAIL',
           description: isFound
-            ? runJudge
+            ? runVerify
               ? `Faithfulness ${(faithfulness * 100).toFixed(0)}%, Relevancy ${(answerRelevancy * 100).toFixed(0)}%`
               : 'Structured citation guardrail passed'
             : 'Out-of-scope or low-faithfulness query safely refused',
@@ -661,111 +565,56 @@ export class RAGStateGraph {
     };
   }
 
+  async generateFollowUps({ question, answer, chunks, apiKey = '' }) {
+    const key = this._resolveApiKey(apiKey);
+    if (!key || !chunks?.length) return [];
+    try {
+      const llm = this.getLLM(key);
+      const ctx = formatContextExcerpts(chunks);
+      const fuRes = await llm.generateContent(buildFollowUpPrompt(question, answer, ctx));
+      const match = fuRes.response.text().match(/\{[\s\S]*\}/);
+      if (match) {
+        const parsed = JSON.parse(match[0]);
+        if (Array.isArray(parsed.followUps)) {
+          return parsed.followUps.slice(0, 3);
+        }
+      }
+    } catch (err) {
+      logger.warn({ err: err.message }, 'Async follow-up generation failed');
+    }
+    return [];
+  }
+
   async execute(input) {
-    const defaults = getRuntimeSettings();
     const {
       question,
       history = [],
       ownerId = 'default',
       apiKey = '',
-      mode = defaults.mode,
-      fusionMethod = defaults.fusionMethod,
-      alpha = defaults.alpha,
-      topK = defaults.topK,
-      rerank = defaults.rerank,
-      multiQuery = defaults.multiQuery,
+      mode = RAG_CONFIG.mode,
+      fusionMethod = RAG_CONFIG.fusionMethod,
+      alpha = RAG_CONFIG.alpha,
+      topK = RAG_CONFIG.topK,
+      rerank = RAG_CONFIG.rerank,
       style = 'simple',
       marks = 5,
       language = 'english',
       documentIds = null,
-      documentId = null,
       pageMin = null,
       pageMax = null,
       fileTypes = null,
       onToken = null,
       onReplace = null,
       abortSignal = null,
+      verify = false,
       runJudge = false,
-      includeFollowUps = false,
-      useCache = true,
-      faithfulnessThreshold = defaults.faithfulnessThreshold
+      faithfulnessThreshold = RAG_CONFIG.faithfulnessThreshold
     } = input;
 
+    const shouldVerify = Boolean(verify || runJudge);
     const totalStart = Date.now();
     const traceId = createTraceId();
-    const scopedDocIds =
-      Array.isArray(documentIds) && documentIds.length > 0
-        ? documentIds
-        : documentId
-          ? [documentId]
-          : null;
-
-    const cacheKey = buildAnswerCacheKey({
-      question,
-      config: {
-        mode,
-        fusionMethod,
-        alpha,
-        topK,
-        rerank,
-        multiQuery,
-        runJudge,
-        faithfulnessThreshold,
-        model: this.modelName,
-        embeddingModel: this.embeddings.modelName,
-        ownerId,
-        style,
-        marks,
-        language,
-        documentIds: scopedDocIds,
-        pageMin,
-        pageMax,
-        fileTypes
-      },
-      docsVersion: vectorStore.docsVersion
-    });
-
-    if (useCache && history.length === 0) {
-      const cachedResp = answerCache.get(cacheKey);
-      if (cachedResp) {
-        const cacheLatency = Date.now() - totalStart;
-        const latencySavedMs = Math.max(0, (cachedResp.latencyMs || 0) - cacheLatency);
-        if (typeof onToken === 'function' && cachedResp.answer) {
-          onToken(cachedResp.answer);
-        }
-        const cachedTrace = {
-          traceId,
-          ownerId,
-          question,
-          rewrittenQuery: cachedResp.rewrittenQuery || question,
-          filters: { documentIds: scopedDocIds, pageMin, pageMax, fileTypes },
-          mode,
-          cached: true,
-          degraded: Boolean(cachedResp.degraded),
-          degradedReasons: cachedResp.degradedReasons || [],
-          latencySavedMs,
-          retrievedChunks: cachedResp.retrievedChunks,
-          guardrail: { refused: cachedResp.refused, faithfulness: cachedResp.metrics?.quality?.groundedness ?? 1 },
-          timings: { ...cachedResp.metrics?.latency, total: cacheLatency },
-          createdAt: new Date().toISOString()
-        };
-        saveTrace(cachedTrace);
-        logger.info({ traceId, cached: true, latencySavedMs }, 'RAG query served from cache');
-
-        return {
-          ...cachedResp,
-          traceId,
-          cached: true,
-          latencySavedMs,
-          metrics: {
-            ...cachedResp.metrics,
-            cached: true,
-            latencySavedMs,
-            latency: { ...cachedResp.metrics.latency, total: cacheLatency }
-          }
-        };
-      }
-    }
+    const scopedDocIds = Array.isArray(documentIds) && documentIds.length > 0 ? documentIds : null;
 
     const initialState = {
       traceId,
@@ -774,14 +623,12 @@ export class RAGStateGraph {
       question,
       rewrittenQuery: question,
       wasRewritten: false,
-      searchQueries: [question],
       history,
       mode,
       fusionMethod,
       alpha,
       topK,
       enableRerank: Boolean(rerank),
-      multiQuery,
       style,
       marks,
       language,
@@ -790,8 +637,7 @@ export class RAGStateGraph {
       pageMax,
       fileTypes,
       faithfulnessThreshold,
-      runJudge,
-      includeFollowUps,
+      verify: shouldVerify,
       regeneratedOnce: false,
       queryEmbedding: null,
       retrievedDocuments: [],
@@ -845,15 +691,12 @@ export class RAGStateGraph {
       : Number((0.6 * state.faithfulness + 0.4 * topScore).toFixed(3));
 
     const metrics = {
-      cached: false,
-      latencySavedMs: 0,
       latency: state.stageLatency,
       retrieval: {
         mode,
         fusionMethod,
         alpha,
-        rerank,
-        multiQuery,
+        rerank: Boolean(rerank),
         topK,
         chunksRetrieved: allChunks.length,
         chunksPassedGrading: (state.gradedDocuments || []).length,
@@ -870,7 +713,7 @@ export class RAGStateGraph {
         groundedness: state.faithfulness,
         faithfulness: state.faithfulness,
         answerRelevancy: state.answerRelevancy,
-        judged: Boolean(runJudge),
+        judged: shouldVerify,
         confidence,
         refused: state.refused,
         judgeReason: state.judgeReason
@@ -883,10 +726,8 @@ export class RAGStateGraph {
       question: state.question,
       rewrittenQuery: state.rewrittenQuery,
       wasRewritten: state.wasRewritten,
-      searchQueries: state.searchQueries,
       filters: { documentIds: scopedDocIds, pageMin, pageMax, fileTypes },
       mode,
-      cached: false,
       degraded: Boolean(state.degraded),
       degradedReasons: state.degradedReasons || [],
       retrievedChunks: allChunks,
@@ -911,10 +752,8 @@ export class RAGStateGraph {
       'RAG query executed'
     );
 
-    const responseObj = {
+    return {
       traceId,
-      cached: false,
-      latencySavedMs: 0,
       degraded: Boolean(state.degraded),
       degradedReasons: state.degradedReasons || [],
       replacedAfterStream: Boolean(state.replacedAfterStream),
@@ -923,22 +762,16 @@ export class RAGStateGraph {
       rewrittenQuery: state.rewrittenQuery,
       wasRewritten: state.wasRewritten,
       answer: state.answer,
-      followUps: state.followUps,
+      followUps: [],
       isFound: state.isFound,
       refused: state.refused,
       retrievedChunks: allChunks,
+      gradedChunks: state.gradedDocuments || [],
       executionLog: state.executionLog,
       metrics,
       latencyMs: totalLatency,
       modelUsed: this.modelName,
       embeddingModelUsed: this.embeddings.modelName
     };
-
-    // P0-8: Never cache runJudge: false results under normal queries unless runJudge: true
-    if (useCache && history.length === 0 && runJudge) {
-      answerCache.set(cacheKey, responseObj);
-    }
-
-    return responseObj;
   }
 }

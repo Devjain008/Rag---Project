@@ -8,7 +8,6 @@ import { PDFLoader } from '../src/loaders/pdfLoader.js';
 import { RecursiveCharacterTextSplitter } from '../src/splitters/recursiveTextSplitter.js';
 import { GeminiEmbeddings } from '../src/embeddings/geminiEmbeddings.js';
 import { vectorStore } from '../src/vectorstore/vectorStore.js';
-import { updateRuntimeSettings } from '../src/config/runtimeConfig.js';
 import { env } from '../src/config/env.js';
 import { computePercentile } from './metricsMath.js';
 
@@ -184,10 +183,9 @@ async function runCalibration() {
     hybridMinFused
   };
 
-  const saved = updateRuntimeSettings(recommended);
-  console.log('\n=== Calibrated Thresholds Written to data/settings.json ===');
+  console.log('\n=== Recommended Static Thresholds (src/config/ragConfig.js) ===');
   console.log(JSON.stringify(recommended, null, 2));
-  return saved;
+  return recommended;
 }
 
 runCalibration().catch(err => {

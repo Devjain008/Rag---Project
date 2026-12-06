@@ -30,28 +30,24 @@ const OUTPUT_PATH = path.join(__dirname, 'results.json');
 const EMBED_CACHE_PATH = path.join(__dirname, '.embed-cache.json');
 
 const BASELINE = {
-  name: 'baseline (hybrid, c=500, o=50, k=5)',
+  name: 'baseline (hybrid, c=500, k=5)',
   factor: 'baseline',
   chunkSize: 500,
   overlap: 50,
   topK: 5,
   mode: 'hybrid',
-  rerank: false,
-  multiQuery: false
+  rerank: false
 };
 
 const ABLATION_CONFIGS = [
   BASELINE,
   { ...BASELINE, name: 'chunkSize=300', factor: 'chunkSize', chunkSize: 300 },
   { ...BASELINE, name: 'chunkSize=800', factor: 'chunkSize', chunkSize: 800 },
-  { ...BASELINE, name: 'overlap=0', factor: 'overlap', overlap: 0 },
-  { ...BASELINE, name: 'overlap=100', factor: 'overlap', overlap: 100 },
   { ...BASELINE, name: 'topK=3', factor: 'topK', topK: 3 },
   { ...BASELINE, name: 'topK=8', factor: 'topK', topK: 8 },
   { ...BASELINE, name: 'mode=keyword', factor: 'mode', mode: 'keyword' },
   { ...BASELINE, name: 'mode=semantic', factor: 'mode', mode: 'semantic' },
-  { ...BASELINE, name: 'rerank=on (MMR/Gemini)', factor: 'rerank', rerank: true },
-  { ...BASELINE, name: 'multiQuery=on', factor: 'multiQuery', multiQuery: true }
+  { ...BASELINE, name: 'rerank=on (LLM)', factor: 'rerank', rerank: true }
 ];
 
 function loadEmbedCache() {
@@ -149,50 +145,16 @@ async function runSingleConfig(cfg, parsedCorpus, dataset, embeddings, embedCach
 
   for (const item of inScope) {
     const t0 = performance.now();
-    const queries = cfg.multiQuery
-      ? [item.question, `${item.question} explanation`]
-      : [item.question];
-
-    let retrieved = [];
-    if (queries.length === 1) {
-      const qVec = cfg.mode !== 'keyword'
-        ? await getCachedQueryEmbedding(queries[0], embeddings, embedCache, modelTag)
-        : null;
-      retrieved = await vectorStore.search({
-        queryEmbedding: qVec,
-        queryText: queries[0],
-        mode: cfg.mode,
-        topK: cfg.rerank ? Math.max(15, cfg.topK * 3) : cfg.topK,
-        ownerId: 'default'
-      });
-    } else {
-      const lists = await Promise.all(
-        queries.map(async q => {
-          const qVec = cfg.mode !== 'keyword'
-            ? await getCachedQueryEmbedding(q, embeddings, embedCache, modelTag)
-            : null;
-          return vectorStore.search({
-            queryEmbedding: qVec,
-            queryText: q,
-            mode: cfg.mode,
-            topK: cfg.topK * 2,
-            ownerId: 'default'
-          });
-        })
-      );
-      const rrfScores = new Map();
-      const byId = new Map();
-      for (const l of lists) {
-        l.forEach((c, idx) => {
-          rrfScores.set(c.chunkId, (rrfScores.get(c.chunkId) || 0) + 1 / (60 + idx + 1));
-          if (!byId.has(c.chunkId)) byId.set(c.chunkId, c);
-        });
-      }
-      retrieved = Array.from(byId.values())
-        .map(c => ({ ...c, fusedScore: rrfScores.get(c.chunkId) || 0 }))
-        .sort((a, b) => b.fusedScore - a.fusedScore)
-        .slice(0, cfg.rerank ? Math.max(15, cfg.topK * 3) : cfg.topK);
-    }
+    const qVec = cfg.mode !== 'keyword'
+      ? await getCachedQueryEmbedding(item.question, embeddings, embedCache, modelTag)
+      : null;
+    let retrieved = await vectorStore.search({
+      queryEmbedding: qVec,
+      queryText: item.question,
+      mode: cfg.mode,
+      topK: cfg.rerank ? Math.max(15, cfg.topK * 3) : cfg.topK,
+      ownerId: 'default'
+    });
 
     if (cfg.rerank && retrieved.length > 0) {
       retrieved = await rerankCandidates({
@@ -235,8 +197,7 @@ async function runSingleConfig(cfg, parsedCorpus, dataset, embeddings, embedCach
       overlap: cfg.overlap,
       topK: cfg.topK,
       mode: cfg.mode,
-      rerank: cfg.rerank,
-      multiQuery: cfg.multiQuery
+      rerank: cfg.rerank
     },
     numChunks: totalChunks,
     hitAt3: hitAt3CI.mean,

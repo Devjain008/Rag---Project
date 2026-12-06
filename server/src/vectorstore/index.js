@@ -4,9 +4,6 @@ export {
   cosineSimilarity,
   minMaxNormalize,
   reciprocalRankFusion,
-  weightedFusion,
-  mmrRerank,
-  matchesMetadataFilter
+  weightedFusion
 } from './vectorStore.js';
-export { HNSWStore, QdrantAdapterStub } from './hnswStore.js';
 export { BM25Index, tokenize } from './bm25.js';

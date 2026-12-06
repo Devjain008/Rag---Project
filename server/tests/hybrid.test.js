@@ -3,8 +3,7 @@ import {
   BM25Index,
   reciprocalRankFusion,
   minMaxNormalize,
-  weightedFusion,
-  mmrRerank
+  weightedFusion
 } from '../src/vectorstore/index.js';
 
 describe('BM25Index & Fusion', () => {
@@ -57,18 +56,5 @@ describe('BM25Index & Fusion', () => {
       0.7
     );
     expect(fused.get('a').fusedScore).toBeGreaterThan(fused.get('b').fusedScore);
-  });
-
-  it('reranks candidates with MMR diversity', () => {
-    const reranked = mmrRerank(
-      [
-        { chunkId: '1', fusedScore: 0.95, embedding: [1, 0] },
-        { chunkId: '2', fusedScore: 0.94, embedding: [1, 0] }, // duplicate direction
-        { chunkId: '3', fusedScore: 0.85, embedding: [0, 1] }  // orthogonal diverse
-      ],
-      2,
-      0.5
-    );
-    expect(reranked.map(r => r.chunkId)).toEqual(['1', '3']);
   });
 });

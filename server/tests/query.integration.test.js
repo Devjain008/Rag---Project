@@ -1,11 +1,10 @@
-import { describe, it, expect, beforeAll, vi } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
 import request from 'supertest';
 
 vi.mock('@google/generative-ai', () => ({
   GoogleGenerativeAI: class {
     getGenerativeModel() {
       return {
-        embedContent: async () => ({ embedding: { values: new Array(768).fill(0.1) } }),
         generateContent: async () => ({ response: { text: () => 'Mocked answer.' } })
       };
     }
@@ -13,18 +12,22 @@ vi.mock('@google/generative-ai', () => ({
 }));
 
 import { createApp } from '../src/app.js';
-import { connectDatabase } from '../src/db/connection.js';
 import { vectorStore } from '../src/vectorstore/index.js';
 import { installGeminiFetchMock } from './fixtures/mockGeminiFetch.js';
+import { startTestMongo, stopTestMongo } from './fixtures/mongoTestHelper.js';
 
 let app;
 
 beforeAll(async () => {
   installGeminiFetchMock();
   process.env.GEMINI_API_KEY = 'test-gemini-key';
-  await connectDatabase();
+  await startTestMongo();
   await vectorStore.initFromDatabase();
   app = createApp();
+}, 30000);
+
+afterAll(async () => {
+  await stopTestMongo();
 });
 
 describe('API Integration: Ingest -> Query (Guardrail) -> Delete', () => {
@@ -51,7 +54,7 @@ describe('API Integration: Ingest -> Query (Guardrail) -> Delete', () => {
         question: 'What is the capital city of Mars?',
         mode: 'keyword',
         documentIds: [docId],
-        runJudge: false
+        verify: false
       });
 
     expect(queryRes.status).toBe(200);

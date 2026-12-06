@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeAll, afterEach, vi } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, afterEach, vi } from 'vitest';
 import request from 'supertest';
 import fs from 'fs';
 import path from 'path';
@@ -66,14 +66,14 @@ vi.mock('@google/generative-ai', () => ({
 }));
 
 import { createApp } from '../src/app.js';
-import { connectDatabase } from '../src/db/connection.js';
-import { vectorStore, HNSWStore } from '../src/vectorstore/index.js';
+import { vectorStore } from '../src/vectorstore/index.js';
 import { DocumentModel } from '../src/models/Document.js';
 import { ChunkModel } from '../src/models/Chunk.js';
-import { parseRewriteJson, parseMultiQueryJson } from '../src/rag/queryRewriter.js';
+import { parseRewriteJson } from '../src/rag/queryRewriter.js';
 import { parseJudgeOutput, computeContextPrecision, computeContextRecall } from '../src/eval/judges/ragasJudges.js';
-import { LRUCache, buildAnswerCacheKey } from '../src/cache/queryCache.js';
+import { LRUCache, normalizeQueryText } from '../src/cache/queryCache.js';
 import { sanitizeChunkText } from '../src/rag/prompts.js';
+import { startTestMongo, stopTestMongo } from './fixtures/mongoTestHelper.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const FIXTURE_PDF = path.join(__dirname, 'fixtures/OS_Lab_Manual_Test.pdf');
@@ -85,9 +85,13 @@ beforeAll(async () => {
   await buildFixturePdf(FIXTURE_PDF);
   process.env.GEMINI_API_KEY = 'test-gemini-key';
   env.ADMIN_TOKEN = ADMIN_TOKEN;
-  await connectDatabase();
+  await startTestMongo();
   await vectorStore.initFromDatabase();
   app = createApp();
+}, 30000);
+
+afterAll(async () => {
+  await stopTestMongo();
 });
 
 afterEach(async () => {
@@ -99,8 +103,8 @@ afterEach(async () => {
   }
 });
 
-describe('Unit: Parsers, Cache Keys, Judges, Sanitizer & HNSW', () => {
-  it('parses query rewrite and multi-query JSON safely', () => {
+describe('Unit: Parsers, LRU Cache, Judges & Sanitizer', () => {
+  it('parses query rewrite JSON safely', () => {
     expect(parseRewriteJson('{"rewrittenQuery":"SJF scheduling"}', 'what is it?')).toEqual({
       rewrittenQuery: 'SJF scheduling',
       wasRewritten: true
@@ -109,7 +113,6 @@ describe('Unit: Parsers, Cache Keys, Judges, Sanitizer & HNSW', () => {
       rewrittenQuery: 'fallback',
       wasRewritten: false
     });
-    expect(parseMultiQueryJson('{"queries":["q1","q2"]}', 'base')).toEqual(['base', 'q1', 'q2']);
   });
 
   it('parses judge JSON and computes context precision & recall', () => {
@@ -126,12 +129,8 @@ describe('Unit: Parsers, Cache Keys, Judges, Sanitizer & HNSW', () => {
     expect(computeContextRecall(chunks, 'doc.pdf', 9)).toBe(0);
   });
 
-  it('builds deterministic normalized cache keys and evicts LRU entries', () => {
-    const k1 = buildAnswerCacheKey({ question: '  Hello   World ', config: { mode: 'hybrid', topK: 5 }, docsVersion: 1 });
-    const k2 = buildAnswerCacheKey({ question: 'hello world', config: { mode: 'hybrid', topK: 5 }, docsVersion: 1 });
-    const k3 = buildAnswerCacheKey({ question: 'hello world', config: { mode: 'hybrid', topK: 5 }, docsVersion: 2 });
-    expect(k1).toBe(k2);
-    expect(k1).not.toBe(k3);
+  it('normalizes query text and evicts LRU entries', () => {
+    expect(normalizeQueryText('  Hello   World ')).toBe('hello world');
 
     const lru = new LRUCache(2);
     lru.set('a', 1);
@@ -156,27 +155,13 @@ describe('Unit: Parsers, Cache Keys, Judges, Sanitizer & HNSW', () => {
       expect(cleaned).not.toContain(atk);
     }
   });
-
-  it('HNSWStore supports add, filtered search, and delete', () => {
-    const hnsw = new HNSWStore({ M: 8, efConstruction: 20, efSearch: 20 });
-    hnsw.add([
-      { chunkId: 'c1', documentId: 'd1', page: 1, type: 'pdf', embedding: [1, 0, 0] },
-      { chunkId: 'c2', documentId: 'd1', page: 5, type: 'pdf', embedding: [0.9, 0.1, 0] },
-      { chunkId: 'c3', documentId: 'd2', page: 2, type: 'text', embedding: [0, 1, 0] }
-    ]);
-    const res = hnsw.search([1, 0, 0], 2, { pageMin: 3 });
-    expect(res.length).toBe(1);
-    expect(res[0].chunkId).toBe('c2');
-    expect(hnsw.delete('d1')).toBe(2);
-    expect(hnsw.size).toBe(1);
-  });
 });
 
 describe('Integration: Filters, Rerank, Trace, Injection & OS_Lab_Manual_Test.pdf Citations', () => {
   it('cites p.7 for ERR-4096, p.3 for Belady anomaly, p.2 for SJF, and saves retrievable trace', async () => {
-    const up = await request(app).post('/api/ingest/file').attach('file', FIXTURE_PDF);
+    const up = await request(app).post('/api/ingest/files').attach('files', FIXTURE_PDF);
     expect(up.status).toBe(200);
-    const docId = up.body.data.document_id;
+    const docId = up.body.data.results[0].documentId;
 
     // 1. ERR-4096 -> p.7
     const r1 = await request(app).post('/api/query').send({

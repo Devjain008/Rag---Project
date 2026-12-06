@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeAll, afterEach, vi } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, afterEach, vi } from 'vitest';
 import request from 'supertest';
 import fs from 'fs';
 import path from 'path';
@@ -35,11 +35,11 @@ vi.mock('@google/generative-ai', () => {
 });
 
 import { createApp } from '../src/app.js';
-import { connectDatabase } from '../src/db/connection.js';
 import { vectorStore } from '../src/vectorstore/index.js';
 import { DocumentModel } from '../src/models/Document.js';
 import { ChunkModel } from '../src/models/Chunk.js';
 import { installGeminiFetchMock } from './fixtures/mockGeminiFetch.js';
+import { startTestMongo, stopTestMongo } from './fixtures/mongoTestHelper.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const FIXTURE_PDF = path.join(__dirname, 'fixtures/OS_Lab_Manual_Test.pdf');
@@ -52,9 +52,13 @@ beforeAll(async () => {
     await buildFixturePdf(FIXTURE_PDF);
   }
   process.env.GEMINI_API_KEY = 'test-gemini-key';
-  await connectDatabase();
+  await startTestMongo();
   await vectorStore.initFromDatabase();
   app = createApp();
+}, 30000);
+
+afterAll(async () => {
+  await stopTestMongo();
 });
 
 afterEach(async () => {
@@ -70,14 +74,15 @@ afterEach(async () => {
 describe('Upload, Validation, Multi-File Batch & JSON Error Handling', () => {
   it('1. Upload valid PDF -> 200, JSON, ok:true, chunks > 0', async () => {
     const res = await request(app)
-      .post('/api/ingest/file')
-      .attach('file', FIXTURE_PDF);
+      .post('/api/ingest/files')
+      .attach('files', FIXTURE_PDF);
 
     expect(res.status).toBe(200);
     expect(res.headers['content-type']).toMatch(/application\/json/);
     expect(res.body.ok).toBe(true);
-    expect(res.body.data.chunks).toBeGreaterThan(0);
-    expect(res.body.data.num_pages).toBe(8);
+    expect(res.body.data.summary.indexed).toBe(1);
+    expect(res.body.data.results[0].chunks).toBeGreaterThan(0);
+    expect(res.body.data.results[0].pages).toBe(8);
   });
 
   it('2. Upload 3 files (pdf, txt, md) -> 3 indexed', async () => {
@@ -96,8 +101,8 @@ describe('Upload, Validation, Multi-File Batch & JSON Error Handling', () => {
 
   it('3. Upload .exe -> 415 JSON error', async () => {
     const res = await request(app)
-      .post('/api/ingest/file')
-      .attach('file', Buffer.from('MZ executable'), { filename: 'malware.exe', contentType: 'application/x-msdownload' });
+      .post('/api/ingest/files')
+      .attach('files', Buffer.from('MZ executable'), { filename: 'malware.exe', contentType: 'application/x-msdownload' });
 
     expect(res.status).toBe(415);
     expect(res.headers['content-type']).toMatch(/application\/json/);
@@ -108,8 +113,8 @@ describe('Upload, Validation, Multi-File Batch & JSON Error Handling', () => {
   it('4. Upload file over the limit -> 413 JSON error', async () => {
     const oversized = Buffer.alloc(21 * 1024 * 1024, 'a');
     const res = await request(app)
-      .post('/api/ingest/file')
-      .attach('file', oversized, { filename: 'huge.txt', contentType: 'text/plain' });
+      .post('/api/ingest/files')
+      .attach('files', oversized, { filename: 'huge.txt', contentType: 'text/plain' });
 
     expect(res.status).toBe(413);
     expect(res.headers['content-type']).toMatch(/application\/json/);
@@ -118,12 +123,12 @@ describe('Upload, Validation, Multi-File Batch & JSON Error Handling', () => {
   });
 
   it('5. Upload with no file -> 400 JSON error', async () => {
-    const res = await request(app).post('/api/ingest/file');
+    const res = await request(app).post('/api/ingest/files');
 
     expect(res.status).toBe(400);
     expect(res.headers['content-type']).toMatch(/application\/json/);
     expect(res.body.ok).toBe(false);
-    expect(res.body.error.code).toBe('NO_FILE');
+    expect(res.body.error.code).toBe('NO_FILES');
   });
 
   it('6. Unknown route /api/nope -> 404 JSON (NOT HTML)', async () => {
@@ -138,8 +143,8 @@ describe('Upload, Validation, Multi-File Batch & JSON Error Handling', () => {
   it('7. Missing API key -> 401 JSON', async () => {
     process.env.GEMINI_API_KEY = '';
     const res = await request(app)
-      .post('/api/ingest/file')
-      .attach('file', FIXTURE_PDF);
+      .post('/api/ingest/files')
+      .attach('files', FIXTURE_PDF);
 
     expect(res.status).toBe(401);
     expect(res.headers['content-type']).toMatch(/application\/json/);
@@ -179,14 +184,14 @@ describe('Upload, Validation, Multi-File Batch & JSON Error Handling', () => {
   });
 
   it('10. OS_Lab_Manual_Test.pdf retrieval hits p.7 for ERR-4096, p.2 for SJF, and refuses Prime Minister', async () => {
-    const up = await request(app).post('/api/ingest/file').attach('file', FIXTURE_PDF);
-    const docId = up.body.data.document_id;
+    const up = await request(app).post('/api/ingest/files').attach('files', FIXTURE_PDF);
+    const docId = up.body.data.results[0].documentId;
 
     const q1 = await request(app).post('/api/query').send({
       question: 'What does ERR-4096 mean?',
       mode: 'keyword',
       documentIds: [docId],
-      runJudge: false
+      verify: false
     });
     expect(q1.status).toBe(200);
     expect(q1.body.data.retrieved_chunks[0].page).toBe(7);
@@ -195,7 +200,7 @@ describe('Upload, Validation, Multi-File Batch & JSON Error Handling', () => {
       question: 'What is the average waiting time under SJF?',
       mode: 'keyword',
       documentIds: [docId],
-      runJudge: false
+      verify: false
     });
     expect(q2.status).toBe(200);
     expect(q2.body.data.retrieved_chunks[0].page).toBe(2);
@@ -204,7 +209,7 @@ describe('Upload, Validation, Multi-File Batch & JSON Error Handling', () => {
       question: 'What is the Prime Minister of India?',
       mode: 'keyword',
       documentIds: [docId],
-      runJudge: false
+      verify: false
     });
     expect(q3.status).toBe(200);
     expect(q3.body.data.refused).toBe(true);

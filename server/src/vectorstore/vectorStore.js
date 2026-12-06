@@ -1,8 +1,6 @@
 import { DocumentModel } from '../models/Document.js';
 import { ChunkModel } from '../models/Chunk.js';
 import { BM25Index } from './bm25.js';
-import { HNSWStore } from './hnswStore.js';
-import { env } from '../config/env.js';
 
 export function cosineSimilarity(vecA, vecB) {
   if (!vecA || !vecB || vecA.length !== vecB.length || vecA.length === 0) return 0;
@@ -28,69 +26,40 @@ export function minMaxNormalize(values) {
 
 export function reciprocalRankFusion(semanticRanked, bm25Ranked, k = 60) {
   const semRankMap = new Map();
-  semanticRanked.forEach((item, idx) => semRankMap.set(item.chunkId, idx + 1));
-
   const bm25RankMap = new Map();
+  semanticRanked.forEach((item, idx) => semRankMap.set(item.chunkId, idx + 1));
   bm25Ranked.forEach((item, idx) => bm25RankMap.set(item.chunkId, idx + 1));
 
   const allIds = new Set([...semRankMap.keys(), ...bm25RankMap.keys()]);
-  const maxTheoretical = 2 / (k + 1);
   const fused = new Map();
 
   for (const id of allIds) {
     const rSem = semRankMap.get(id);
     const rBm25 = bm25RankMap.get(id);
-    const rawRrf = (rSem ? 1 / (k + rSem) : 0) + (rBm25 ? 1 / (k + rBm25) : 0);
+    const score = (rSem ? 1 / (k + rSem) : 0) + (rBm25 ? 1 / (k + rBm25) : 0);
     fused.set(id, {
-      rawRrfScore: Number(rawRrf.toFixed(6)),
-      fusedScore: Number(Math.min(1, rawRrf / maxTheoretical).toFixed(4))
+      rrfScore: Number(score.toFixed(6)),
+      fusedScore: Number(score.toFixed(6))
     });
   }
   return fused;
 }
 
 export function weightedFusion(candidates, alpha = 0.5) {
-  const semNorms = minMaxNormalize(candidates.map(c => c.semanticScore));
-  const bm25Norms = minMaxNormalize(candidates.map(c => c.bm25Score));
+  const semNorm = minMaxNormalize(candidates.map(c => c.semanticScore));
+  const bm25Norm = minMaxNormalize(candidates.map(c => c.bm25Score));
   const fused = new Map();
-  candidates.forEach((c, idx) => {
-    const score = alpha * semNorms[idx] + (1 - alpha) * bm25Norms[idx];
+  candidates.forEach((c, i) => {
+    const score = alpha * semNorm[i] + (1 - alpha) * bm25Norm[i];
     fused.set(c.chunkId, {
-      rawRrfScore: Number(score.toFixed(6)),
+      rrfScore: 0,
       fusedScore: Number(score.toFixed(4))
     });
   });
   return fused;
 }
 
-export function mmrRerank(candidates, topK, lambda = 0.7) {
-  if (candidates.length <= 1) return candidates.slice(0, topK);
-  const selected = [];
-  const remaining = [...candidates];
-
-  while (selected.length < topK && remaining.length > 0) {
-    let bestIdx = 0;
-    let bestMmr = -Infinity;
-    for (let i = 0; i < remaining.length; i++) {
-      const cand = remaining[i];
-      const relevance = cand.fusedScore;
-      let maxSimToSelected = 0;
-      for (const sel of selected) {
-        const sim = cand.embedding && sel.embedding ? cosineSimilarity(cand.embedding, sel.embedding) : 0;
-        if (sim > maxSimToSelected) maxSimToSelected = sim;
-      }
-      const mmrScore = lambda * relevance - (1 - lambda) * maxSimToSelected;
-      if (mmrScore > bestMmr) {
-        bestMmr = mmrScore;
-        bestIdx = i;
-      }
-    }
-    selected.push(remaining.splice(bestIdx, 1)[0]);
-  }
-  return selected;
-}
-
-export function matchesMetadataFilter(rec, filter = {}) {
+function matchesMetadataFilter(rec, filter = {}) {
   if (!filter) return true;
   if (filter.ownerId && (rec.ownerId || 'default') !== filter.ownerId) {
     return false;
@@ -112,22 +81,16 @@ class InMemoryVectorStore {
   constructor() {
     this.chunks = new Map();
     this.bm25 = new BM25Index();
-    this.hnsw = new HNSWStore();
     this.docsVersion = 1;
   }
 
-  get useHnsw() {
-    return (process.env.VECTOR_STORE || env.VECTOR_STORE) === 'hnsw';
-  }
-
   async initFromDatabase() {
-    const docs = await DocumentModel.find({});
+    const docs = await DocumentModel.find({}).lean();
     const chunks = await ChunkModel.findByQuery({});
     const docById = new Map(docs.map(d => [d.documentId, d]));
 
     this.chunks.clear();
     this.bm25.clear();
-    this.hnsw.clear();
 
     const records = chunks.map(c => {
       const parent = docById.get(c.documentId);
@@ -165,7 +128,6 @@ class InMemoryVectorStore {
   }
 
   add(chunks = []) {
-    const valid = [];
     for (const chunk of chunks) {
       this.chunks.set(chunk.chunkId, chunk);
       this.bm25.addChunk({
@@ -173,10 +135,6 @@ class InMemoryVectorStore {
         documentId: chunk.documentId,
         content: chunk.text || chunk.content
       });
-      valid.push(chunk);
-    }
-    if (this.useHnsw && valid.length > 0) {
-      this.hnsw.add(valid);
     }
     this.docsVersion++;
   }
@@ -228,9 +186,6 @@ class InMemoryVectorStore {
       }
     }
     this.bm25.removeDocument(documentId);
-    if (this.useHnsw) {
-      this.hnsw.delete(documentId);
-    }
     if (removedChunks > 0) this.docsVersion++;
     return removedChunks;
   }
@@ -242,7 +197,6 @@ class InMemoryVectorStore {
     fusionMethod = 'rrf',
     alpha = 0.5,
     topK = 4,
-    rerank = false,
     ownerId = null,
     documentIds = null,
     pageMin = null,
@@ -265,25 +219,17 @@ class InMemoryVectorStore {
 
     if (pool.length === 0) return [];
 
-    // 1. Semantic scoring (either HNSW ANN or brute-force cosine)
+    // 1. Exact cosine similarity over pre-filtered pool
     const semanticRanked = [];
     const semanticMap = new Map();
 
-    if (this.useHnsw && queryEmbedding && this.hnsw.size > 0) {
-      const hnswHits = this.hnsw.search(queryEmbedding, Math.min(pool.length, Math.max(topK * 4, 20)), filter);
-      for (const hit of hnswHits) {
-        semanticMap.set(hit.chunkId, hit.similarity);
-        semanticRanked.push({ chunkId: hit.chunkId, semanticScore: hit.similarity });
-      }
-    } else {
-      for (const rec of pool) {
-        const sim = queryEmbedding ? Math.max(0, cosineSimilarity(queryEmbedding, rec.embedding)) : 0;
-        const semScore = Number(sim.toFixed(4));
-        semanticMap.set(rec.chunkId, semScore);
-        semanticRanked.push({ chunkId: rec.chunkId, semanticScore: semScore });
-      }
-      semanticRanked.sort((a, b) => b.semanticScore - a.semanticScore);
+    for (const rec of pool) {
+      const sim = queryEmbedding ? Math.max(0, cosineSimilarity(queryEmbedding, rec.embedding)) : 0;
+      const semScore = Number(sim.toFixed(4));
+      semanticMap.set(rec.chunkId, semScore);
+      semanticRanked.push({ chunkId: rec.chunkId, semanticScore: semScore });
     }
+    semanticRanked.sort((a, b) => b.semanticScore - a.semanticScore);
 
     // 2. BM25 keyword scoring restricted to pre-filtered pool
     const { scores: bm25AllMap, ranked: bm25AllRanked } = this.bm25.scoreQuery(queryText, {
@@ -292,7 +238,6 @@ class InMemoryVectorStore {
     const bm25Ranked = bm25AllRanked.filter(r => allowedIds.has(r.chunkId));
     const maxBm25 = bm25Ranked.length > 0 ? bm25Ranked[0].bm25Score : 0;
 
-    // 3. Fuse scores
     let candidates = pool.map(rec => {
       const semScore = semanticMap.get(rec.chunkId) || 0;
       const bm25Entry = bm25AllMap.get(rec.chunkId) || { bm25Score: 0, matchedKeywords: [] };
@@ -309,7 +254,6 @@ class InMemoryVectorStore {
         type: rec.type,
         text: rec.text,
         content: rec.text,
-        embedding: rec.embedding,
         semanticScore: semScore,
         bm25Score: bm25Norm,
         rawBm25Score: bm25Entry.bm25Score,
@@ -333,23 +277,12 @@ class InMemoryVectorStore {
 
     candidates.sort((a, b) => b.fusedScore - a.fusedScore);
 
-    const finalResults = rerank
-      ? mmrRerank(candidates.slice(0, Math.min(candidates.length, topK * 3)), topK)
-      : candidates.slice(0, topK);
-
-    return finalResults.map((c, idx) => {
-      const { embedding: _emb, ...publicFields } = c;
-      return {
-        ...publicFields,
-        rank: idx + 1,
-        similarity: c.fusedScore,
-        confidence: c.fusedScore >= 0.7 ? 'high' : c.fusedScore >= 0.4 ? 'medium' : 'low'
-      };
-    });
-  }
-
-  static async similaritySearchWithScore(queryEmbedding, queryText, opts = {}) {
-    return vectorStore.search({ queryEmbedding, queryText, ...opts });
+    return candidates.slice(0, topK).map((c, idx) => ({
+      ...c,
+      rank: idx + 1,
+      similarity: c.fusedScore,
+      confidence: c.fusedScore >= 0.7 ? 'high' : c.fusedScore >= 0.4 ? 'medium' : 'low'
+    }));
   }
 }
 

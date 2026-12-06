@@ -48,16 +48,18 @@ endobj
 << /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 3 0 R >> >> /Contents 9 0 R >>
 endobj
 9 0 obj
-<< /Length 275 >>
+<< /Length 388 >>
 stream
 BT
 /F1 12 Tf
 50 760 Td
 18 TL
 (OS Lab Manual | Page 3 of 8) Tj T*
-(Lab 3: Inter-Process Communication) Tj T*
-(Pipes provide unidirectional byte-stream communication between related) Tj T*
-(processes, whereas POSIX message queues support prioritized message passing.) Tj T*
+(Lab 3: Page Replacement - Belady Anomaly) Tj T*
+(Belady's anomaly occurs in FIFO page replacement when increasing the number of) Tj T*
+(allocated page frames unexpectedly increases the number of page faults. LRU) Tj T*
+(and Optimal algorithms are stack algorithms and never suffer from Belady's) Tj T*
+(anomaly.) Tj T*
 ET
 endstream
 endobj
@@ -159,18 +161,18 @@ xref
 0000000846 00000 n 
 0000001246 00000 n 
 0000001372 00000 n 
-0000001697 00000 n 
-0000001825 00000 n 
-0000002142 00000 n 
-0000002270 00000 n 
-0000002571 00000 n 
-0000002699 00000 n 
-0000003014 00000 n 
-0000003142 00000 n 
-0000003478 00000 n 
-0000003606 00000 n 
+0000001810 00000 n 
+0000001938 00000 n 
+0000002255 00000 n 
+0000002383 00000 n 
+0000002684 00000 n 
+0000002812 00000 n 
+0000003127 00000 n 
+0000003255 00000 n 
+0000003591 00000 n 
+0000003719 00000 n 
 trailer
 << /Size 20 /Root 1 0 R >>
 startxref
-3919
+4032
 %%EOF

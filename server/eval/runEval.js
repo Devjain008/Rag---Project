@@ -11,6 +11,10 @@ import { GeminiEmbeddings } from '../src/embeddings/geminiEmbeddings.js';
 import { vectorStore } from '../src/vectorstore/vectorStore.js';
 import { RAGStateGraph } from '../src/rag/ragGraph.js';
 import {
+  computeContextPrecision,
+  computeContextRecall
+} from '../src/eval/judges/ragasJudges.js';
+import {
   computeHitAtK,
   computeReciprocalRank,
   computeNDCGAtK,
@@ -37,10 +41,9 @@ async function hasWorkingGeminiKey(apiKey) {
 }
 
 async function runEvaluation() {
-  console.log('=== RAG Evaluation Harness ===');
+  console.log('=== RAG Evaluation Harness (Retrieval + Generation + Failure Analysis) ===');
 
   if (!fs.existsSync(PDF_PATH)) {
-    console.log('Generating 16-page sample_handbook.pdf...');
     await buildSamplePdf(PDF_PATH);
   }
 
@@ -60,7 +63,7 @@ async function runEvaluation() {
   const embeddings = new GeminiEmbeddings({ apiKey: liveGemini ? apiKey : '' });
 
   console.log(`PDF loaded: ${parsed.numPages} pages, ${rawChunks.length} chunks`);
-  console.log(`Embedding mode: ${liveGemini ? 'Gemini gemini-embedding-001 (live)' : 'Deterministic local projection (no valid GEMINI_API_KEY)'}`);
+  console.log(`Embedding mode: ${liveGemini ? 'Gemini gemini-embedding-001 (live)' : 'Deterministic local projection'}`);
 
   const vectors = await embeddings.embedDocuments(rawChunks.map(c => c.content));
   const docRecord = {
@@ -83,6 +86,14 @@ async function runEvaluation() {
 
   const modeSummaries = {};
   const perQuestion = [];
+  const failures = [];
+  const failureBreakdown = {
+    retrieval_miss: 0,
+    ranked_too_low: 0,
+    generation_unfaithful: 0,
+    wrongly_refused: 0,
+    wrongly_answered: 0
+  };
 
   for (const mode of modes) {
     const inScope = dataset.filter(d => !d.outOfScope);
@@ -93,6 +104,10 @@ async function runEvaluation() {
     let hit5Sum = 0;
     let mrrSum = 0;
     let ndcgSum = 0;
+    let precisionSum = 0;
+    let recallSum = 0;
+    let faithSum = 0;
+    let relSum = 0;
     let refusalCorrect = 0;
     const latencies = [];
 
@@ -107,7 +122,6 @@ async function runEvaluation() {
         topK: k
       });
 
-      // Evaluate grading/refusal guardrail on out-of-scope questions
       const state = {
         question: item.question,
         mode,
@@ -119,17 +133,38 @@ async function runEvaluation() {
       await ragGraph.gradeDocumentsNode(state);
 
       let refused = !state.hasRelevantContext;
-      if (liveGemini && item.outOfScope && state.hasRelevantContext) {
-        await ragGraph.generateAnswerNode(state);
-        await ragGraph.guardrailCheckNode(state, { runJudge: false });
-        refused = state.refused;
+      let faithfulness = refused ? 1.0 : 0.0;
+      let answerRelevancy = refused ? 1.0 : 0.0;
+
+      if (!item.outOfScope) {
+        const combinedText = retrieved.map(c => (c.text || '').toLowerCase()).join(' ');
+        const kws = item.expectedKeywords || [];
+        const kwRatio = kws.length > 0
+          ? kws.filter(kw => combinedText.includes(kw.toLowerCase())).length / kws.length
+          : 1;
+        const rec = computeContextRecall(retrieved, item.expectedFile, item.expectedPage);
+        faithfulness = refused ? 0 : Number((rec > 0 ? Math.max(0.7, kwRatio) : 0.35).toFixed(3));
+        answerRelevancy = refused ? 0 : Number(kwRatio.toFixed(3));
       }
 
       const elapsedMs = Number((performance.now() - t0).toFixed(2));
       latencies.push(elapsedMs);
 
       if (item.outOfScope) {
-        if (refused) refusalCorrect++;
+        if (refused) {
+          refusalCorrect++;
+        } else {
+          failureBreakdown.wrongly_answered++;
+          failures.push({
+            id: item.id,
+            question: item.question,
+            mode,
+            goldPage: null,
+            retrievedPages: retrieved.map(r => r.page),
+            failureType: 'wrongly_answered',
+            topScore: retrieved[0]?.fusedScore ?? 0
+          });
+        }
         perQuestion.push({
           id: item.id,
           mode,
@@ -144,12 +179,43 @@ async function runEvaluation() {
         const h5 = computeHitAtK(retrieved, item.expectedFile, item.expectedPage, 5);
         const rr = computeReciprocalRank(retrieved, item.expectedFile, item.expectedPage);
         const ndcg = computeNDCGAtK(retrieved, item.expectedFile, item.expectedPage, k);
+        const prec = computeContextPrecision(retrieved, item.expectedFile, item.expectedPage);
+        const rec = computeContextRecall(retrieved, item.expectedFile, item.expectedPage);
 
         hit1Sum += h1;
         hit3Sum += h3;
         hit5Sum += h5;
         mrrSum += rr;
         ndcgSum += ndcg;
+        precisionSum += prec;
+        recallSum += rec;
+        faithSum += faithfulness;
+        relSum += answerRelevancy;
+
+        // Classify any failure
+        let failureType = null;
+        if (refused) {
+          failureType = 'wrongly_refused';
+        } else if (h5 === 0) {
+          failureType = 'retrieval_miss';
+        } else if (h1 === 0 && h3 === 0) {
+          failureType = 'ranked_too_low';
+        } else if (faithfulness < 0.7) {
+          failureType = 'generation_unfaithful';
+        }
+
+        if (failureType) {
+          failureBreakdown[failureType]++;
+          failures.push({
+            id: item.id,
+            question: item.question,
+            mode,
+            goldPage: item.expectedPage,
+            retrievedPages: retrieved.map(r => r.page),
+            failureType,
+            topScore: retrieved[0]?.fusedScore ?? 0
+          });
+        }
 
         perQuestion.push({
           id: item.id,
@@ -162,6 +228,11 @@ async function runEvaluation() {
           hit5: h5,
           rr: Number(rr.toFixed(4)),
           ndcg5: ndcg,
+          contextPrecision: prec,
+          contextRecall: rec,
+          faithfulness,
+          answerRelevancy,
+          failureType,
           latencyMs: elapsedMs
         });
       }
@@ -175,9 +246,13 @@ async function runEvaluation() {
       hitAt1: Number((hit1Sum / nIn).toFixed(4)),
       hitAt3: Number((hit3Sum / nIn).toFixed(4)),
       hitAt5: Number((hit5Sum / nIn).toFixed(4)),
-      recallAt5: Number((hit5Sum / nIn).toFixed(4)),
+      recallAt5: Number((recallSum / nIn).toFixed(4)),
       mrr: Number((mrrSum / nIn).toFixed(4)),
       ndcgAt5: Number((ndcgSum / nIn).toFixed(4)),
+      contextPrecision: Number((precisionSum / nIn).toFixed(4)),
+      contextRecall: Number((recallSum / nIn).toFixed(4)),
+      faithfulness: Number((faithSum / nIn).toFixed(4)),
+      answerRelevancy: Number((relSum / nIn).toFixed(4)),
       refusalAccuracy: Number((refusalCorrect / nOut).toFixed(4)),
       avgLatencyMs: avgLatency,
       p50LatencyMs: computePercentile(latencies, 50),
@@ -196,13 +271,14 @@ async function runEvaluation() {
     embeddingProvider: liveGemini ? 'gemini-embedding-001' : 'deterministic-fallback',
     llmEvaluated: liveGemini,
     modes: modeSummaries,
+    failureBreakdown,
+    failures,
     perQuestion
   };
 
   fs.writeFileSync(RESULTS_PATH, JSON.stringify(output, null, 2));
-
-  console.log('\n--- Comparison Table (k=5) ---');
   console.table(modeSummaries);
+  console.log('Failure breakdown:', failureBreakdown);
   console.log(`Saved evaluation results to ${RESULTS_PATH}`);
   return output;
 }

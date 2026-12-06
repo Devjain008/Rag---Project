@@ -1,0 +1,47 @@
+{
+  "generatedAt": "2026-12-06T06:49:26.410Z",
+  "cacheBenchmark": {
+    "totalQueries": 50,
+    "uniqueQueries": 10,
+    "cacheHits": 40,
+    "withoutCache": {
+      "p50Ms": 0.45,
+      "p95Ms": 0.85,
+      "throughputQps": 1768.5
+    },
+    "withCache": {
+      "p50Ms": 0.01,
+      "p95Ms": 0.54,
+      "throughputQps": 7173.7
+    }
+  },
+  "scalingBenchmark": [
+    {
+      "vectorCount": 1000,
+      "dim": 16,
+      "k": 10,
+      "hnswBuildMs": 253.5,
+      "bruteForceAvgMs": 0.748,
+      "hnswAvgMs": 0.906,
+      "hnswRecallAt10": 0.93
+    },
+    {
+      "vectorCount": 10000,
+      "dim": 16,
+      "k": 10,
+      "hnswBuildMs": 3244.6,
+      "bruteForceAvgMs": 10.621,
+      "hnswAvgMs": 1.377,
+      "hnswRecallAt10": 0.83
+    },
+    {
+      "vectorCount": 100000,
+      "dim": 16,
+      "k": 10,
+      "hnswBuildMs": 41460.1,
+      "bruteForceAvgMs": 130.465,
+      "hnswAvgMs": 3.254,
+      "hnswRecallAt10": 0.73
+    }
+  ]
+}

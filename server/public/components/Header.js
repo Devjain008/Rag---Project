@@ -8,6 +8,9 @@ const TABS = [
   { id: 'chat', label: 'Chat' },
   { id: 'documents', label: 'Documents' },
   { id: 'summary', label: 'Summary' },
+  { id: 'evaluation', label: 'Evaluation' },
+  { id: 'experiments', label: 'Experiments' },
+  { id: 'demo', label: 'Demo' },
   { id: 'how-it-works', label: 'How it works' }
 ];
 

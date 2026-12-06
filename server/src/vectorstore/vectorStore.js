@@ -25,10 +25,6 @@ export function minMaxNormalize(values) {
   return values.map(v => (v - min) / (max - min));
 }
 
-/**
- * Reciprocal Rank Fusion: score(d) = sum(1 / (k + rank_i(d)))
- * Normalized by max theoretical score (2 / (k + 1)) for [0, 1] display range.
- */
 export function reciprocalRankFusion(semanticRanked, bm25Ranked, k = 60) {
   const semRankMap = new Map();
   semanticRanked.forEach((item, idx) => semRankMap.set(item.chunkId, idx + 1));
@@ -52,10 +48,6 @@ export function reciprocalRankFusion(semanticRanked, bm25Ranked, k = 60) {
   return fused;
 }
 
-/**
- * Weighted linear fusion after min-max normalization:
- * score = alpha * semantic_norm + (1 - alpha) * bm25_norm
- */
 export function weightedFusion(candidates, alpha = 0.5) {
   const semNorms = minMaxNormalize(candidates.map(c => c.semanticScore));
   const bm25Norms = minMaxNormalize(candidates.map(c => c.bm25Score));
@@ -71,9 +63,6 @@ export function weightedFusion(candidates, alpha = 0.5) {
   return fused;
 }
 
-/**
- * Maximal Marginal Relevance (MMR) reranking for diversity on top-N candidates.
- */
 export function mmrRerank(candidates, topK, lambda = 0.7) {
   if (candidates.length <= 1) return candidates.slice(0, topK);
 
@@ -109,30 +98,74 @@ export function mmrRerank(candidates, topK, lambda = 0.7) {
   return selected;
 }
 
+export function matchesMetadataFilter(rec, filter = {}) {
+  if (!filter) return true;
+  if (Array.isArray(filter.documentIds) && filter.documentIds.length > 0) {
+    if (!filter.documentIds.includes(rec.documentId)) return false;
+  }
+  const page = Number(rec.page || rec.metadata?.page || 1);
+  if (filter.pageMin != null && page < Number(filter.pageMin)) return false;
+  if (filter.pageMax != null && page > Number(filter.pageMax)) return false;
+  if (Array.isArray(filter.fileTypes) && filter.fileTypes.length > 0) {
+    const ft = (rec.type || rec.metadata?.docType || rec.metadata?.sourceType || 'text').toLowerCase();
+    if (!filter.fileTypes.includes(ft)) return false;
+  }
+  return true;
+}
+
 class InMemoryVectorStore {
   constructor() {
     this.chunks = new Map(); // chunkId -> chunkRecord
     this.bm25 = new BM25Index();
+    this.docsVersion = 1;
   }
 
   async initFromDatabase() {
     const docs = await DocumentModel.find({});
     this.chunks.clear();
+    this.bm25.clear();
     for (const doc of docs) {
       this.indexDocument(doc);
     }
     return { documentsLoaded: docs.length, chunksLoaded: this.chunks.size };
   }
 
+  /**
+   * Standard VectorStoreInterface: add(chunks)
+   */
+  add(chunks = []) {
+    for (const chunk of chunks) {
+      this.chunks.set(chunk.chunkId, chunk);
+      this.bm25.addChunk({
+        chunkId: chunk.chunkId,
+        documentId: chunk.documentId,
+        content: chunk.text || chunk.content
+      });
+    }
+    this.docsVersion++;
+  }
+
+  /**
+   * Standard VectorStoreInterface: delete(docId)
+   */
+  delete(docId) {
+    return this.removeDocument(docId);
+  }
+
   indexDocument(doc) {
     if (!doc || !Array.isArray(doc.chunks)) return;
-    for (const chunk of doc.chunks) {
-      this.chunks.set(chunk.chunkId, {
+    const records = doc.chunks.map(chunk => {
+      const page = chunk.page || chunk.metadata?.page || 1;
+      const section = chunk.metadata?.section || `Page ${page}`;
+      const type = doc.documentType || chunk.metadata?.docType || 'text';
+      return {
         chunkId: chunk.chunkId,
         chunkIndex: chunk.chunkIndex,
         documentId: doc.documentId,
         file: doc.filename,
-        page: chunk.page || chunk.metadata?.page || 1,
+        page,
+        section,
+        type,
         text: chunk.content,
         embedding: chunk.embedding,
         metadata: {
@@ -140,11 +173,13 @@ class InMemoryVectorStore {
           documentId: doc.documentId,
           filename: doc.filename,
           source: doc.filename,
-          page: chunk.page || chunk.metadata?.page || 1
+          page,
+          section,
+          type
         }
-      });
-    }
-    this.bm25.addDocument(doc);
+      };
+    });
+    this.add(records);
   }
 
   removeDocument(documentId) {
@@ -156,6 +191,7 @@ class InMemoryVectorStore {
       }
     }
     this.bm25.removeDocument(documentId);
+    if (removedChunks > 0) this.docsVersion++;
     return removedChunks;
   }
 
@@ -167,21 +203,24 @@ class InMemoryVectorStore {
     alpha = 0.5,
     topK = 4,
     rerank = false,
-    documentIds = null
+    documentIds = null,
+    pageMin = null,
+    pageMax = null,
+    fileTypes = null
   } = {}) {
-    // Ensure index is populated if chunks map is empty but DB has docs
     if (this.chunks.size === 0) {
       await this.initFromDatabase();
     }
 
-    const docFilter = Array.isArray(documentIds) && documentIds.length > 0
-      ? new Set(documentIds)
-      : null;
+    const filter = { documentIds, pageMin, pageMax, fileTypes };
 
+    // Apply metadata filter BEFORE scoring
     const pool = [];
+    const allowedIds = new Set();
     for (const rec of this.chunks.values()) {
-      if (docFilter && !docFilter.has(rec.documentId)) continue;
+      if (!matchesMetadataFilter(rec, filter)) continue;
       pool.push(rec);
+      allowedIds.add(rec.chunkId);
     }
 
     if (pool.length === 0) return [];
@@ -189,7 +228,6 @@ class InMemoryVectorStore {
     // 1. Semantic scoring
     const semanticRanked = [];
     const semanticMap = new Map();
-
     for (const rec of pool) {
       const sim = queryEmbedding ? Math.max(0, cosineSimilarity(queryEmbedding, rec.embedding)) : 0;
       const semScore = Number(sim.toFixed(4));
@@ -198,18 +236,17 @@ class InMemoryVectorStore {
     }
     semanticRanked.sort((a, b) => b.semanticScore - a.semanticScore);
 
-    // 2. BM25 keyword scoring
-    const { scores: bm25Map, ranked: bm25Ranked } = this.bm25.scoreQuery(queryText, {
-      documentIds: docFilter ? Array.from(docFilter) : null
+    // 2. BM25 keyword scoring (restricted to pre-filtered pool)
+    const { scores: bm25AllMap, ranked: bm25AllRanked } = this.bm25.scoreQuery(queryText, {
+      documentIds: Array.isArray(documentIds) && documentIds.length > 0 ? documentIds : null
     });
-
-    // Normalize BM25 scores for display alongside semanticScore
+    const bm25Ranked = bm25AllRanked.filter(r => allowedIds.has(r.chunkId));
     const maxBm25 = bm25Ranked.length > 0 ? bm25Ranked[0].bm25Score : 0;
 
-    // 3. Combine according to mode & fusionMethod
+    // 3. Fuse scores
     let candidates = pool.map(rec => {
       const semScore = semanticMap.get(rec.chunkId) || 0;
-      const bm25Entry = bm25Map.get(rec.chunkId) || { bm25Score: 0, matchedKeywords: [] };
+      const bm25Entry = bm25AllMap.get(rec.chunkId) || { bm25Score: 0, matchedKeywords: [] };
       const bm25Norm = maxBm25 > 0 ? Number((bm25Entry.bm25Score / maxBm25).toFixed(4)) : 0;
 
       return {
@@ -218,6 +255,8 @@ class InMemoryVectorStore {
         documentId: rec.documentId,
         file: rec.file,
         page: rec.page,
+        section: rec.section,
+        type: rec.type,
         text: rec.text,
         content: rec.text,
         embedding: rec.embedding,
@@ -230,37 +269,21 @@ class InMemoryVectorStore {
     });
 
     if (mode === 'semantic') {
-      candidates.forEach(c => {
-        c.fusedScore = c.semanticScore;
-      });
+      candidates.forEach(c => { c.fusedScore = c.semanticScore; });
     } else if (mode === 'keyword') {
-      candidates.forEach(c => {
-        c.fusedScore = c.bm25Score;
-      });
-      // Filter out zero-match chunks in pure keyword mode if any exist
-      const nonZero = candidates.filter(c => c.bm25Score > 0);
-      candidates = nonZero;
+      candidates.forEach(c => { c.fusedScore = c.bm25Score; });
+      candidates = candidates.filter(c => c.bm25Score > 0);
+    } else if (fusionMethod === 'weighted') {
+      const fusedMap = weightedFusion(candidates, alpha);
+      candidates.forEach(c => { c.fusedScore = fusedMap.get(c.chunkId)?.fusedScore ?? 0; });
     } else {
-      // Hybrid mode
-      if (fusionMethod === 'weighted') {
-        const fusedMap = weightedFusion(candidates, alpha);
-        candidates.forEach(c => {
-          c.fusedScore = fusedMap.get(c.chunkId)?.fusedScore ?? 0;
-        });
-      } else {
-        // Default: Reciprocal Rank Fusion (k=60)
-        // Only include top candidates per ranker (or all pool)
-        const bm25ForRrf = bm25Ranked.length > 0 ? bm25Ranked : [];
-        const fusedMap = reciprocalRankFusion(semanticRanked, bm25ForRrf, 60);
-        candidates.forEach(c => {
-          c.fusedScore = fusedMap.get(c.chunkId)?.fusedScore ?? 0;
-        });
-      }
+      const fusedMap = reciprocalRankFusion(semanticRanked, bm25Ranked, 60);
+      candidates.forEach(c => { c.fusedScore = fusedMap.get(c.chunkId)?.fusedScore ?? 0; });
     }
 
     candidates.sort((a, b) => b.fusedScore - a.fusedScore);
 
-    // 4. Optional MMR Rerank on top-N candidates
+    // 4. Optional MMR rerank (or return topK directly)
     const finalResults = rerank
       ? mmrRerank(candidates.slice(0, Math.min(candidates.length, topK * 3)), topK)
       : candidates.slice(0, topK);
@@ -276,7 +299,6 @@ class InMemoryVectorStore {
     });
   }
 
-  // Backward-compatible static wrapper
   static async similaritySearchWithScore(queryEmbedding, queryText, opts = {}) {
     return vectorStore.search({ queryEmbedding, queryText, ...opts });
   }

@@ -9,7 +9,8 @@ import {
   ThumbsDown,
   FileText,
   X,
-  SlidersHorizontal
+  SlidersHorizontal,
+  Activity
 } from 'lucide-react';
 
 const html = htm.bind(React.createElement);
@@ -52,10 +53,11 @@ export function SourceDrawer({ chunk, onClose }) {
         </div>
 
         ${(chunk.semanticScore != null || chunk.bm25Score != null || chunk.fusedScore != null) && html`
-          <div style=${{ display: 'flex', gap: '12px', fontSize: '12px', color: 'var(--text-secondary)', marginBottom: '16px' }}>
+          <div style=${{ display: 'flex', gap: '12px', fontSize: '12px', color: 'var(--text-secondary)', marginBottom: '16px', flexWrap: 'wrap' }}>
             ${chunk.semanticScore != null && html`<span>Semantic: ${(chunk.semanticScore * 100).toFixed(0)}%</span>`}
             ${chunk.bm25Score != null && html`<span>Keyword: ${(chunk.bm25Score * 100).toFixed(0)}%</span>`}
             ${chunk.fusedScore != null && html`<span>Combined: ${(chunk.fusedScore * 100).toFixed(0)}%</span>`}
+            ${chunk.rerankScore != null && html`<span>Rerank: ${(chunk.rerankScore * 100).toFixed(0)}%</span>`}
           </div>
         `}
 
@@ -70,16 +72,16 @@ export function SourceDrawer({ chunk, onClose }) {
 export function Message({
   message,
   onSelectCitation,
+  onInspectTrace,
   onCopy,
   onRegenerate,
+  onFollowUp,
   onFeedback
 }) {
   const [expanded, setExpanded] = useState(false);
 
   if (message.role === 'user') {
-    return html`
-      <div class="msg-user">${message.content}</div>
-    `;
+    return html`<div class="msg-user">${message.content}</div>`;
   }
 
   const isRefusal =
@@ -87,8 +89,11 @@ export function Message({
     (message.content || '').toLowerCase().includes('does not contain information to answer');
 
   const sources = Array.isArray(message.sources) ? message.sources : [];
+  const followUps = Array.isArray(message.followUps) ? message.followUps : [];
   const totalMs = message.metrics?.latency?.total;
   const modeUsed = message.metrics?.retrieval?.mode;
+  const faithful = message.metrics?.quality?.faithfulness;
+  const relevancy = message.metrics?.quality?.answerRelevancy;
   const hasFooterData = totalMs != null && modeUsed;
 
   const footerParts = [];
@@ -98,6 +103,12 @@ export function Message({
 
   return html`
     <div class="msg-assistant">
+      ${message.wasRewritten && message.rewrittenQuery && html`
+        <div style=${{ fontSize: '12px', color: 'var(--text-secondary)', marginBottom: '6px' }}>
+          Searched for: <em>${message.rewrittenQuery}</em>
+        </div>
+      `}
+
       ${isRefusal ? html`
         <div class="msg-refusal">
           <div class="markdown-body">
@@ -123,8 +134,18 @@ export function Message({
         </div>
       `}
 
+      ${followUps.length > 0 && html`
+        <div style=${{ display: 'flex', flexWrap: 'wrap', gap: '6px', marginTop: '10px' }}>
+          ${followUps.map((fu, idx) => html`
+            <button key=${idx} type="button" class="btn-secondary" style=${{ fontSize: '12px', padding: '4px 10px' }} onClick=${() => onFollowUp(fu)}>
+              ${fu}
+            </button>
+          `)}
+        </div>
+      `}
+
       ${message.content && html`
-        <div style=${{ display: 'flex', alignItems: 'center', gap: '4px', marginTop: '8px' }}>
+        <div style=${{ display: 'flex', alignItems: 'center', gap: '6px', marginTop: '8px', flexWrap: 'wrap' }}>
           <button type="button" class="btn-icon" onClick=${() => onCopy(message.content)} aria-label="Copy answer" title="Copy">
             <${Copy} size=${14} strokeWidth=${1.75} />
           </button>
@@ -139,6 +160,21 @@ export function Message({
           <button type="button" class="btn-icon" onClick=${() => onFeedback(message, 'down')} aria-label="Not helpful" title="Not helpful">
             <${ThumbsDown} size=${14} strokeWidth=${1.75} />
           </button>
+          ${message.traceId && html`
+            <button type="button" class="btn-secondary" style=${{ fontSize: '12px', padding: '3px 8px' }} onClick=${() => onInspectTrace(message.traceId)}>
+              <${Activity} size=${12} strokeWidth=${1.75} />
+              Trace
+            </button>
+          `}
+          ${faithful != null && html`
+            <span class="step-tag">Faithfulness ${(faithful * 100).toFixed(0)}%</span>
+          `}
+          ${relevancy != null && html`
+            <span class="step-tag">Relevancy ${(relevancy * 100).toFixed(0)}%</span>
+          `}
+          ${message.cached && html`
+            <span class="step-tag done">Cached (saved ${message.latencySavedMs || 0}ms)</span>
+          `}
         </div>
       `}
 
@@ -191,6 +227,7 @@ export function ChatView({
   onSendQuery,
   onClearChat,
   onFeedback,
+  onInspectTrace,
   onGoUpload,
   onOpenKeyPopover,
   notify
@@ -198,8 +235,14 @@ export function ChatView({
   const [input, setInput] = useState('');
   const [showOptions, setShowOptions] = useState(false);
   const [mode, setMode] = useState('hybrid');
-  const [topK, setTopK] = useState(4);
+  const [topK, setTopK] = useState(5);
   const [rerank, setRerank] = useState(false);
+  const [multiQuery, setMultiQuery] = useState(false);
+  const [style, setStyle] = useState('simple');
+  const [marks, setMarks] = useState(5);
+  const [language, setLanguage] = useState('english');
+  const [pageMin, setPageMin] = useState('');
+  const [pageMax, setPageMax] = useState('');
   const [selectedChunk, setSelectedChunk] = useState(null);
   const endRef = useRef(null);
 
@@ -212,8 +255,8 @@ export function ChatView({
   const examples = documents.length > 0
     ? [
         `Summarize the key points in ${documents[0].filename}`,
-        'What metrics or numbers are reported?',
-        'What is the capital of Australia?'
+        'What does ERR-4096 mean?',
+        'What is the average waiting time under SJF?'
       ]
     : [];
 
@@ -221,18 +264,47 @@ export function ChatView({
     const q = (questionOverride ?? input).trim();
     if (!q || !canAsk) return;
     if (!questionOverride) setInput('');
-    onSendQuery({ question: q, mode, topK: Number(topK), rerank });
+    onSendQuery({
+      question: q,
+      mode,
+      topK: Number(topK),
+      rerank,
+      multiQuery,
+      style,
+      marks: Number(marks),
+      language,
+      pageMin: pageMin ? Number(pageMin) : null,
+      pageMax: pageMax ? Number(pageMax) : null
+    });
   }
 
   return html`
     <div class="chat-wrapper">
-      <div style=${{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px' }}>
+      <div style=${{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px', flexWrap: 'wrap', gap: '8px' }}>
         <div style=${{ fontSize: '14px', color: 'var(--text-secondary)' }}>
           ${scopedDocIds.length > 0
             ? `Searching ${scopedDocIds.length} selected ${scopedDocIds.length === 1 ? 'document' : 'documents'}`
             : `Searching all ${documents.length} ${documents.length === 1 ? 'document' : 'documents'}`}
         </div>
-        <div style=${{ display: 'flex', gap: '8px' }}>
+        <div style=${{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+          <select class="input-control" style=${{ width: 'auto', padding: '5px 8px', fontSize: '13px' }} value=${style} onChange=${e => setStyle(e.target.value)} aria-label="Answer style">
+            <option value="simple">Simple</option>
+            <option value="detailed">Detailed</option>
+            <option value="step-by-step">Step-by-step</option>
+            <option value="exam">Exam answer</option>
+          </select>
+          ${style === 'exam' && html`
+            <select class="input-control" style=${{ width: 'auto', padding: '5px 8px', fontSize: '13px' }} value=${marks} onChange=${e => setMarks(Number(e.target.value))} aria-label="Exam marks">
+              <option value="2">2 marks</option>
+              <option value="5">5 marks</option>
+              <option value="10">10 marks</option>
+            </select>
+          `}
+          <select class="input-control" style=${{ width: 'auto', padding: '5px 8px', fontSize: '13px' }} value=${language} onChange=${e => setLanguage(e.target.value)} aria-label="Answer language">
+            <option value="english">English</option>
+            <option value="hindi">Hindi</option>
+            <option value="hinglish">Hinglish</option>
+          </select>
           <button type="button" class="btn-secondary" onClick=${() => setShowOptions(!showOptions)}>
             <${SlidersHorizontal} size=${14} strokeWidth=${1.75} />
             Options
@@ -257,9 +329,21 @@ export function ChatView({
             <label class="field-label" style=${{ fontSize: '12px', marginBottom: '4px' }} for="chat-topk">Sources: ${topK}</label>
             <input id="chat-topk" type="range" min="1" max="10" value=${topK} onInput=${e => setTopK(Number(e.target.value))} />
           </div>
+          <div>
+            <label class="field-label" style=${{ fontSize: '12px', marginBottom: '4px' }} for="page-min">Page range</label>
+            <div style=${{ display: 'flex', gap: '4px', alignItems: 'center' }}>
+              <input id="page-min" type="number" min="1" placeholder="Min" class="input-control" style=${{ width: '68px', padding: '5px 8px' }} value=${pageMin} onInput=${e => setPageMin(e.target.value)} />
+              <span>-</span>
+              <input aria-label="Max page" type="number" min="1" placeholder="Max" class="input-control" style=${{ width: '68px', padding: '5px 8px' }} value=${pageMax} onInput=${e => setPageMax(e.target.value)} />
+            </div>
+          </div>
           <label style=${{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '14px', cursor: 'pointer', marginTop: '16px' }}>
             <input type="checkbox" checked=${rerank} onChange=${e => setRerank(e.target.checked)} style=${{ accentColor: 'var(--accent)' }} />
-            Diverse results
+            Rerank
+          </label>
+          <label style=${{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '14px', cursor: 'pointer', marginTop: '16px' }}>
+            <input type="checkbox" checked=${multiQuery} onChange=${e => setMultiQuery(e.target.checked)} style=${{ accentColor: 'var(--accent)' }} />
+            Multi-query
           </label>
         </div>
       `}
@@ -304,8 +388,10 @@ export function ChatView({
             key=${m.messageId || idx}
             message=${m}
             onSelectCitation=${setSelectedChunk}
+            onInspectTrace=${onInspectTrace}
             onCopy=${text => { navigator.clipboard.writeText(text); notify('Copied to clipboard.', 'success'); }}
             onRegenerate=${q => submit(q)}
+            onFollowUp=${q => submit(q)}
             onFeedback=${onFeedback}
           />
         `)}

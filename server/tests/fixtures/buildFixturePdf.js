@@ -7,7 +7,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PAGES = [
   { page: 1, title: 'Lab 1: Process Creation and fork()', body: 'In POSIX operating systems, the fork() system call creates a child process by duplicating the calling process. The parent receives the child PID while the child receives 0.' },
   { page: 2, title: 'Lab 2: CPU Scheduling - SJF', body: 'Shortest Job First (SJF) schedules processes in ascending order of CPU burst length. For processes with burst times 6, 8, 7, and 3 ms arriving at t=0, the average waiting time under SJF is 7.0 ms (0 + 3 + 9 + 16) / 4.' },
-  { page: 3, title: 'Lab 3: Inter-Process Communication', body: 'Pipes provide unidirectional byte-stream communication between related processes, whereas POSIX message queues support prioritized message passing.' },
+  { page: 3, title: 'Lab 3: Page Replacement - Belady Anomaly', body: 'Belady\'s anomaly occurs in FIFO page replacement when increasing the number of allocated page frames unexpectedly increases the number of page faults. LRU and Optimal algorithms are stack algorithms and never suffer from Belady\'s anomaly.' },
   { page: 4, title: 'Lab 4: Thread Synchronization', body: 'Mutex locks enforce mutual exclusion on critical sections. Counting semaphores coordinate resource pools and producer-consumer bounded buffers.' },
   { page: 5, title: 'Lab 5: Deadlock Avoidance', body: 'The Banker algorithm checks whether granting a resource request leaves the system in a safe state where all processes can complete.' },
   { page: 6, title: 'Lab 6: Virtual Memory Paging', body: 'Page tables map virtual page numbers to physical frame numbers. A Translation Lookaside Buffer (TLB) caches recent translations in hardware.' },

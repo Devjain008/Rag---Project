@@ -7,11 +7,15 @@ import { Sidebar } from './components/Sidebar.js';
 import { Dropzone } from './components/Dropzone.js';
 import { ChatView } from './components/ChatView.js';
 import { SummaryView } from './components/SummaryView.js';
+import { EvaluationView } from './components/EvaluationView.js';
+import { ExperimentsView } from './components/ExperimentsView.js';
+import { DemoView } from './components/DemoView.js';
 import { HowItWorks } from './components/HowItWorks.js';
+import { TraceDrawer } from './components/TraceDrawer.js';
 import { Toast } from './components/Toast.js';
 
 const html = htm.bind(React.createElement);
-const VALID_TABS = new Set(['chat', 'documents', 'summary', 'how-it-works']);
+const VALID_TABS = new Set(['chat', 'documents', 'summary', 'evaluation', 'experiments', 'demo', 'how-it-works']);
 
 class ErrorBoundary extends Component {
   constructor(props) {
@@ -63,6 +67,7 @@ function App() {
 
   const [messages, setMessages] = useState([]);
   const [streaming, setStreaming] = useState(false);
+  const [activeTrace, setActiveTrace] = useState(null);
   const [toasts, setToasts] = useState([]);
 
   function notify(message, type = 'success') {
@@ -155,10 +160,26 @@ function App() {
     );
   }
 
-  async function sendQuery({ question, mode, topK, rerank }) {
-    const userMsg = { messageId: `u_${Date.now()}`, role: 'user', content: question };
+  async function openTrace(traceId) {
+    try {
+      const data = await api.getTraceById(traceId);
+      setActiveTrace(data.trace);
+    } catch (err) {
+      notify(err.message, 'error');
+    }
+  }
+
+  async function sendQuery(queryParams) {
+    const userMsg = { messageId: `u_${Date.now()}`, role: 'user', content: queryParams.question };
     const placeholderId = `a_${Date.now()}`;
-    const assistantMsg = { messageId: placeholderId, role: 'assistant', content: '', question, sources: [], metrics: null };
+    const assistantMsg = {
+      messageId: placeholderId,
+      role: 'assistant',
+      content: '',
+      question: queryParams.question,
+      sources: [],
+      metrics: null
+    };
 
     setMessages(prev => [...prev, userMsg, assistantMsg]);
     setStreaming(true);
@@ -166,10 +187,7 @@ function App() {
     try {
       await api.streamQuery(
         {
-          question,
-          mode,
-          topK,
-          rerank,
+          ...queryParams,
           documentIds: scopedDocIds.length > 0 ? scopedDocIds : undefined
         },
         {
@@ -185,10 +203,16 @@ function App() {
                   ? {
                       ...m,
                       messageId: payload.messageId || placeholderId,
+                      traceId: payload.traceId,
+                      cached: payload.cached,
+                      latencySavedMs: payload.latencySavedMs,
+                      rewrittenQuery: payload.rewrittenQuery,
+                      wasRewritten: payload.wasRewritten,
                       content: payload.answer,
+                      followUps: payload.followUps || [],
                       sources: payload.retrieved_chunks || [],
                       metrics: payload.metrics || null,
-                      question
+                      question: queryParams.question
                     }
                   : m
               )
@@ -278,6 +302,7 @@ function App() {
                   onSendQuery=${sendQuery}
                   onClearChat=${clearChat}
                   onFeedback=${submitFeedback}
+                  onInspectTrace=${openTrace}
                   onGoUpload=${() => selectTab('documents')}
                   onOpenKeyPopover=${() => setKeyPopoverOpen(true)}
                   notify=${notify}
@@ -304,6 +329,25 @@ function App() {
                 />
               `}
 
+              ${activeTab === 'evaluation' && html`
+                <${EvaluationView} onInspectTrace=${openTrace} />
+              `}
+
+              ${activeTab === 'experiments' && html`
+                <${ExperimentsView} notify=${notify} />
+              `}
+
+              ${activeTab === 'demo' && html`
+                <${DemoView}
+                  documents=${documents}
+                  keyConfigured=${keyStatus.configured}
+                  onGoUpload=${() => selectTab('documents')}
+                  onOpenKeyPopover=${() => setKeyPopoverOpen(true)}
+                  onInspectTrace=${openTrace}
+                  notify=${notify}
+                />
+              `}
+
               ${activeTab === 'how-it-works' && html`
                 <${HowItWorks} />
               `}
@@ -312,6 +356,7 @@ function App() {
         </div>
       </div>
 
+      <${TraceDrawer} trace=${activeTrace} onClose=${() => setActiveTrace(null)} />
       <${Toast}
         toasts=${toasts}
         onDismiss=${id => setToasts(prev => prev.filter(t => t.id !== id))}

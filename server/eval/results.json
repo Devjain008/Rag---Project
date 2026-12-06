@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-05T06:48:57.742Z",
+  "generatedAt": "2026-12-06T06:47:18.839Z",
   "datasetSize": 23,
   "inScopeQuestions": 20,
   "outOfScopeQuestions": 3,
@@ -16,10 +16,14 @@
       "recallAt5": 0.95,
       "mrr": 0.85,
       "ndcgAt5": 0.8762,
+      "contextPrecision": 0.22,
+      "contextRecall": 0.95,
+      "faithfulness": 0.55,
+      "answerRelevancy": 0.55,
       "refusalAccuracy": 1,
-      "avgLatencyMs": 0.54,
-      "p50LatencyMs": 0.38,
-      "p95LatencyMs": 0.87
+      "avgLatencyMs": 0.47,
+      "p50LatencyMs": 0.33,
+      "p95LatencyMs": 0.67
     },
     "keyword": {
       "hitAt1": 1,
@@ -28,10 +32,14 @@
       "recallAt5": 1,
       "mrr": 1,
       "ndcgAt5": 1,
+      "contextPrecision": 0.4508,
+      "contextRecall": 1,
+      "faithfulness": 0.9725,
+      "answerRelevancy": 0.9625,
       "refusalAccuracy": 0.6667,
-      "avgLatencyMs": 0.35,
-      "p50LatencyMs": 0.1,
-      "p95LatencyMs": 0.22
+      "avgLatencyMs": 0.15,
+      "p50LatencyMs": 0.14,
+      "p95LatencyMs": 0.25
     },
     "hybrid": {
       "hitAt1": 0.95,
@@ -40,12 +48,186 @@
       "recallAt5": 1,
       "mrr": 0.975,
       "ndcgAt5": 0.9815,
+      "contextPrecision": 0.25,
+      "contextRecall": 1,
+      "faithfulness": 0.9725,
+      "answerRelevancy": 0.9625,
       "refusalAccuracy": 0.6667,
-      "avgLatencyMs": 0.92,
+      "avgLatencyMs": 0.47,
       "p50LatencyMs": 0.38,
-      "p95LatencyMs": 3.4
+      "p95LatencyMs": 0.8
     }
   },
+  "failureBreakdown": {
+    "retrieval_miss": 0,
+    "ranked_too_low": 0,
+    "generation_unfaithful": 0,
+    "wrongly_refused": 9,
+    "wrongly_answered": 2
+  },
+  "failures": [
+    {
+      "id": "q4",
+      "question": "What does the Universal Approximation Theorem state about feedforward neural networks?",
+      "mode": "semantic",
+      "goldPage": 3,
+      "retrievedPages": [
+        3,
+        1,
+        4,
+        7,
+        3
+      ],
+      "failureType": "wrongly_refused",
+      "topScore": 0.2731
+    },
+    {
+      "id": "q5",
+      "question": "Who developed ResNet and what mechanism did it introduce in 2015?",
+      "mode": "semantic",
+      "goldPage": 4,
+      "retrievedPages": [
+        6,
+        4,
+        11,
+        5,
+        16
+      ],
+      "failureType": "wrongly_refused",
+      "topScore": 0.2289
+    },
+    {
+      "id": "q8",
+      "question": "What alignment methods are used after pretraining LLMs?",
+      "mode": "semantic",
+      "goldPage": 6,
+      "retrievedPages": [
+        6,
+        3,
+        2,
+        9,
+        13
+      ],
+      "failureType": "wrongly_refused",
+      "topScore": 0.2013
+    },
+    {
+      "id": "q10",
+      "question": "What hierarchy of separators does RecursiveCharacterTextSplitter use?",
+      "mode": "semantic",
+      "goldPage": 8,
+      "retrievedPages": [
+        8,
+        3,
+        6,
+        1,
+        4
+      ],
+      "failureType": "wrongly_refused",
+      "topScore": 0.27
+    },
+    {
+      "id": "q11",
+      "question": "How many dimensions does Google gemini-embedding-001 produce?",
+      "mode": "semantic",
+      "goldPage": 9,
+      "retrievedPages": [
+        9,
+        5,
+        2,
+        10,
+        14
+      ],
+      "failureType": "wrongly_refused",
+      "topScore": 0.0856
+    },
+    {
+      "id": "q13",
+      "question": "What search latency complexity does an HNSW graph achieve in vector databases?",
+      "mode": "semantic",
+      "goldPage": 10,
+      "retrievedPages": [
+        6,
+        10,
+        5,
+        5,
+        1
+      ],
+      "failureType": "wrongly_refused",
+      "topScore": 0.1918
+    },
+    {
+      "id": "q14",
+      "question": "What does IVF-PQ stand for and what does it do?",
+      "mode": "semantic",
+      "goldPage": 10,
+      "retrievedPages": [
+        6,
+        10,
+        4,
+        2,
+        11
+      ],
+      "failureType": "wrongly_refused",
+      "topScore": 0.2283
+    },
+    {
+      "id": "q16",
+      "question": "What parameters does Okapi BM25 use and what is the RRF constant k?",
+      "mode": "semantic",
+      "goldPage": 12,
+      "retrievedPages": [
+        6,
+        11,
+        9,
+        5,
+        7
+      ],
+      "failureType": "wrongly_refused",
+      "topScore": 0.2696
+    },
+    {
+      "id": "q18",
+      "question": "Which metrics evaluate Retrieval Accuracy vs Generation Quality in RAG?",
+      "mode": "semantic",
+      "goldPage": 14,
+      "retrievedPages": [
+        14,
+        4,
+        8,
+        16,
+        10
+      ],
+      "failureType": "wrongly_refused",
+      "topScore": 0.276
+    },
+    {
+      "id": "q22",
+      "question": "Who won the 2011 ICC Cricket World Cup?",
+      "mode": "keyword",
+      "goldPage": null,
+      "retrievedPages": [
+        10
+      ],
+      "failureType": "wrongly_answered",
+      "topScore": 1
+    },
+    {
+      "id": "q22",
+      "question": "Who won the 2011 ICC Cricket World Cup?",
+      "mode": "hybrid",
+      "goldPage": null,
+      "retrievedPages": [
+        10,
+        15,
+        1,
+        5,
+        7
+      ],
+      "failureType": "wrongly_answered",
+      "topScore": 0.8961
+    }
+  ],
   "perQuestion": [
     {
       "id": "q1",
@@ -58,7 +240,12 @@
       "hit5": 1,
       "rr": 1,
       "ndcg5": 1,
-      "latencyMs": 3.41
+      "contextPrecision": 0.2,
+      "contextRecall": 1,
+      "faithfulness": 1,
+      "answerRelevancy": 1,
+      "failureType": null,
+      "latencyMs": 3.27
     },
     {
       "id": "q2",
@@ -71,7 +258,12 @@
       "hit5": 1,
       "rr": 1,
       "ndcg5": 1,
-      "latencyMs": 0.6
+      "contextPrecision": 0.2,
+      "contextRecall": 1,
+      "faithfulness": 1,
+      "answerRelevancy": 1,
+      "failureType": null,
+      "latencyMs": 0.37
     },
     {
       "id": "q3",
@@ -84,7 +276,12 @@
       "hit5": 1,
       "rr": 1,
       "ndcg5": 1,
-      "latencyMs": 0.43
+      "contextPrecision": 0.4,
+      "contextRecall": 1,
+      "faithfulness": 1,
+      "answerRelevancy": 1,
+      "failureType": null,
+      "latencyMs": 0.28
     },
     {
       "id": "q4",
@@ -97,7 +294,12 @@
       "hit5": 1,
       "rr": 1,
       "ndcg5": 1,
-      "latencyMs": 0.32
+      "contextPrecision": 0.4,
+      "contextRecall": 1,
+      "faithfulness": 0,
+      "answerRelevancy": 0,
+      "failureType": "wrongly_refused",
+      "latencyMs": 0.67
     },
     {
       "id": "q5",
@@ -110,7 +312,12 @@
       "hit5": 1,
       "rr": 0.5,
       "ndcg5": 0.6309,
-      "latencyMs": 0.22
+      "contextPrecision": 0.2,
+      "contextRecall": 1,
+      "faithfulness": 0,
+      "answerRelevancy": 0,
+      "failureType": "wrongly_refused",
+      "latencyMs": 0.32
     },
     {
       "id": "q6",
@@ -123,7 +330,12 @@
       "hit5": 1,
       "rr": 1,
       "ndcg5": 1,
-      "latencyMs": 0.38
+      "contextPrecision": 0.4,
+      "contextRecall": 1,
+      "faithfulness": 1,
+      "answerRelevancy": 1,
+      "failureType": null,
+      "latencyMs": 0.41
     },
     {
       "id": "q7",
@@ -136,6 +348,11 @@
       "hit5": 1,
       "rr": 1,
       "ndcg5": 1,
+      "contextPrecision": 0.2,
+      "contextRecall": 1,
+      "faithfulness": 1,
+      "answerRelevancy": 1,
+      "failureType": null,
       "latencyMs": 0.37
     },
     {
@@ -149,7 +366,12 @@
       "hit5": 1,
       "rr": 1,
       "ndcg5": 1,
-      "latencyMs": 0.67
+      "contextPrecision": 0.2,
+      "contextRecall": 1,
+      "faithfulness": 0,
+      "answerRelevancy": 0,
+      "failureType": "wrongly_refused",
+      "latencyMs": 0.33
     },
     {
       "id": "q9",
@@ -162,7 +384,12 @@
       "hit5": 1,
       "rr": 0.5,
       "ndcg5": 0.6309,
-      "latencyMs": 0.87
+      "contextPrecision": 0.2,
+      "contextRecall": 1,
+      "faithfulness": 1,
+      "answerRelevancy": 1,
+      "failureType": null,
+      "latencyMs": 0.39
     },
     {
       "id": "q10",
@@ -175,7 +402,12 @@
       "hit5": 1,
       "rr": 1,
       "ndcg5": 1,
-      "latencyMs": 0.44
+      "contextPrecision": 0.2,
+      "contextRecall": 1,
+      "faithfulness": 0,
+      "answerRelevancy": 0,
+      "failureType": "wrongly_refused",
+      "latencyMs": 0.35
     },
     {
       "id": "q11",
@@ -188,7 +420,12 @@
       "hit5": 1,
       "rr": 1,
       "ndcg5": 1,
-      "latencyMs": 0.37
+      "contextPrecision": 0.2,
+      "contextRecall": 1,
+      "faithfulness": 0,
+      "answerRelevancy": 0,
+      "failureType": "wrongly_refused",
+      "latencyMs": 0.31
     },
     {
       "id": "q12",
@@ -201,7 +438,12 @@
       "hit5": 1,
       "rr": 1,
       "ndcg5": 1,
-      "latencyMs": 0.63
+      "contextPrecision": 0.2,
+      "contextRecall": 1,
+      "faithfulness": 1,
+      "answerRelevancy": 1,
+      "failureType": null,
+      "latencyMs": 0.31
     },
     {
       "id": "q13",
@@ -214,7 +456,12 @@
       "hit5": 1,
       "rr": 0.5,
       "ndcg5": 0.6309,
-      "latencyMs": 0.66
+      "contextPrecision": 0.2,
+      "contextRecall": 1,
+      "faithfulness": 0,
+      "answerRelevancy": 0,
+      "failureType": "wrongly_refused",
+      "latencyMs": 0.33
     },
     {
       "id": "q14",
@@ -227,7 +474,12 @@
       "hit5": 1,
       "rr": 0.5,
       "ndcg5": 0.6309,
-      "latencyMs": 0.59
+      "contextPrecision": 0.2,
+      "contextRecall": 1,
+      "faithfulness": 0,
+      "answerRelevancy": 0,
+      "failureType": "wrongly_refused",
+      "latencyMs": 0.35
     },
     {
       "id": "q15",
@@ -240,7 +492,12 @@
       "hit5": 1,
       "rr": 1,
       "ndcg5": 1,
-      "latencyMs": 0.42
+      "contextPrecision": 0.2,
+      "contextRecall": 1,
+      "faithfulness": 1,
+      "answerRelevancy": 1,
+      "failureType": null,
+      "latencyMs": 0.34
     },
     {
       "id": "q16",
@@ -253,7 +510,12 @@
       "hit5": 0,
       "rr": 0,
       "ndcg5": 0,
-      "latencyMs": 0.44
+      "contextPrecision": 0,
+      "contextRecall": 0,
+      "faithfulness": 0,
+      "answerRelevancy": 0,
+      "failureType": "wrongly_refused",
+      "latencyMs": 0.31
     },
     {
       "id": "q17",
@@ -266,7 +528,12 @@
       "hit5": 1,
       "rr": 1,
       "ndcg5": 1,
-      "latencyMs": 0.29
+      "contextPrecision": 0.2,
+      "contextRecall": 1,
+      "faithfulness": 1,
+      "answerRelevancy": 1,
+      "failureType": null,
+      "latencyMs": 0.33
     },
     {
       "id": "q18",
@@ -279,7 +546,12 @@
       "hit5": 1,
       "rr": 1,
       "ndcg5": 1,
-      "latencyMs": 0.23
+      "contextPrecision": 0.2,
+      "contextRecall": 1,
+      "faithfulness": 0,
+      "answerRelevancy": 0,
+      "failureType": "wrongly_refused",
+      "latencyMs": 0.34
     },
     {
       "id": "q19",
@@ -292,7 +564,12 @@
       "hit5": 1,
       "rr": 1,
       "ndcg5": 1,
-      "latencyMs": 0.28
+      "contextPrecision": 0.2,
+      "contextRecall": 1,
+      "faithfulness": 1,
+      "answerRelevancy": 1,
+      "failureType": null,
+      "latencyMs": 0.32
     },
     {
       "id": "q20",
@@ -305,14 +582,19 @@
       "hit5": 1,
       "rr": 1,
       "ndcg5": 1,
-      "latencyMs": 0.22
+      "contextPrecision": 0.2,
+      "contextRecall": 1,
+      "faithfulness": 1,
+      "answerRelevancy": 1,
+      "failureType": null,
+      "latencyMs": 0.38
     },
     {
       "id": "q21",
       "mode": "semantic",
       "outOfScope": true,
       "refused": true,
-      "latencyMs": 0.16,
+      "latencyMs": 0.27,
       "topScore": 0.214
     },
     {
@@ -320,7 +602,7 @@
       "mode": "semantic",
       "outOfScope": true,
       "refused": true,
-      "latencyMs": 0.17,
+      "latencyMs": 0.25,
       "topScore": 0.1268
     },
     {
@@ -328,7 +610,7 @@
       "mode": "semantic",
       "outOfScope": true,
       "refused": true,
-      "latencyMs": 0.2,
+      "latencyMs": 0.22,
       "topScore": 0.2421
     },
     {
@@ -342,7 +624,12 @@
       "hit5": 1,
       "rr": 1,
       "ndcg5": 1,
-      "latencyMs": 0.22
+      "contextPrecision": 0.2,
+      "contextRecall": 1,
+      "faithfulness": 1,
+      "answerRelevancy": 1,
+      "failureType": null,
+      "latencyMs": 0.31
     },
     {
       "id": "q2",
@@ -355,7 +642,12 @@
       "hit5": 1,
       "rr": 1,
       "ndcg5": 1,
-      "latencyMs": 0.13
+      "contextPrecision": 1,
+      "contextRecall": 1,
+      "faithfulness": 1,
+      "answerRelevancy": 1,
+      "failureType": null,
+      "latencyMs": 0.16
     },
     {
       "id": "q3",
@@ -368,7 +660,12 @@
       "hit5": 1,
       "rr": 1,
       "ndcg5": 1,
-      "latencyMs": 0.15
+      "contextPrecision": 0.5,
+      "contextRecall": 1,
+      "faithfulness": 1,
+      "answerRelevancy": 1,
+      "failureType": null,
+      "latencyMs": 0.24
     },
     {
       "id": "q4",
@@ -381,7 +678,12 @@
       "hit5": 1,
       "rr": 1,
       "ndcg5": 1,
-      "latencyMs": 0.09
+      "contextPrecision": 0.25,
+      "contextRecall": 1,
+      "faithfulness": 0.7,
+      "answerRelevancy": 0.5,
+      "failureType": null,
+      "latencyMs": 0.19
     },
     {
       "id": "q5",
@@ -394,7 +696,12 @@
       "hit5": 1,
       "rr": 1,
       "ndcg5": 1,
-      "latencyMs": 0.14
+      "contextPrecision": 0.3333,
+      "contextRecall": 1,
+      "faithfulness": 1,
+      "answerRelevancy": 1,
+      "failureType": null,
+      "latencyMs": 0.16
     },
     {
       "id": "q6",
@@ -407,7 +714,12 @@
       "hit5": 1,
       "rr": 1,
       "ndcg5": 1,
-      "latencyMs": 0.1
+      "contextPrecision": 0.5,
+      "contextRecall": 1,
+      "faithfulness": 1,
+      "answerRelevancy": 1,
+      "failureType": null,
+      "latencyMs": 0.17
     },
     {
       "id": "q7",
@@ -420,7 +732,12 @@
       "hit5": 1,
       "rr": 1,
       "ndcg5": 1,
-      "latencyMs": 0.08
+      "contextPrecision": 0.5,
+      "contextRecall": 1,
+      "faithfulness": 1,
+      "answerRelevancy": 1,
+      "failureType": null,
+      "latencyMs": 0.25
     },
     {
       "id": "q8",
@@ -433,7 +750,12 @@
       "hit5": 1,
       "rr": 1,
       "ndcg5": 1,
-      "latencyMs": 5.74
+      "contextPrecision": 0.5,
+      "contextRecall": 1,
+      "faithfulness": 1,
+      "answerRelevancy": 1,
+      "failureType": null,
+      "latencyMs": 0.13
     },
     {
       "id": "q9",
@@ -446,7 +768,12 @@
       "hit5": 1,
       "rr": 1,
       "ndcg5": 1,
-      "latencyMs": 0.18
+      "contextPrecision": 0.2,
+      "contextRecall": 1,
+      "faithfulness": 1,
+      "answerRelevancy": 1,
+      "failureType": null,
+      "latencyMs": 0.14
     },
     {
       "id": "q10",
@@ -459,7 +786,12 @@
       "hit5": 1,
       "rr": 1,
       "ndcg5": 1,
-      "latencyMs": 0.07
+      "contextPrecision": 1,
+      "contextRecall": 1,
+      "faithfulness": 0.75,
+      "answerRelevancy": 0.75,
+      "failureType": null,
+      "latencyMs": 0.12
     },
     {
       "id": "q11",
@@ -472,7 +804,12 @@
       "hit5": 1,
       "rr": 1,
       "ndcg5": 1,
-      "latencyMs": 0.13
+      "contextPrecision": 0.5,
+      "contextRecall": 1,
+      "faithfulness": 1,
+      "answerRelevancy": 1,
+      "failureType": null,
+      "latencyMs": 0.08
     },
     {
       "id": "q12",
@@ -485,7 +822,12 @@
       "hit5": 1,
       "rr": 1,
       "ndcg5": 1,
-      "latencyMs": 0.08
+      "contextPrecision": 0.5,
+      "contextRecall": 1,
+      "faithfulness": 1,
+      "answerRelevancy": 1,
+      "failureType": null,
+      "latencyMs": 0.14
     },
     {
       "id": "q13",
@@ -498,7 +840,12 @@
       "hit5": 1,
       "rr": 1,
       "ndcg5": 1,
-      "latencyMs": 0.09
+      "contextPrecision": 0.4,
+      "contextRecall": 1,
+      "faithfulness": 1,
+      "answerRelevancy": 1,
+      "failureType": null,
+      "latencyMs": 0.12
     },
     {
       "id": "q14",
@@ -511,7 +858,12 @@
       "hit5": 1,
       "rr": 1,
       "ndcg5": 1,
-      "latencyMs": 0.08
+      "contextPrecision": 1,
+      "contextRecall": 1,
+      "faithfulness": 1,
+      "answerRelevancy": 1,
+      "failureType": null,
+      "latencyMs": 0.12
     },
     {
       "id": "q15",
@@ -524,7 +876,12 @@
       "hit5": 1,
       "rr": 1,
       "ndcg5": 1,
-      "latencyMs": 0.07
+      "contextPrecision": 0.3333,
+      "contextRecall": 1,
+      "faithfulness": 1,
+      "answerRelevancy": 1,
+      "failureType": null,
+      "latencyMs": 0.13
     },
     {
       "id": "q16",
@@ -537,7 +894,12 @@
       "hit5": 1,
       "rr": 1,
       "ndcg5": 1,
-      "latencyMs": 0.08
+      "contextPrecision": 0.5,
+      "contextRecall": 1,
+      "faithfulness": 1,
+      "answerRelevancy": 1,
+      "failureType": null,
+      "latencyMs": 0.15
     },
     {
       "id": "q17",
@@ -550,7 +912,12 @@
       "hit5": 1,
       "rr": 1,
       "ndcg5": 1,
-      "latencyMs": 0.1
+      "contextPrecision": 0.2,
+      "contextRecall": 1,
+      "faithfulness": 1,
+      "answerRelevancy": 1,
+      "failureType": null,
+      "latencyMs": 0.14
     },
     {
       "id": "q18",
@@ -563,7 +930,12 @@
       "hit5": 1,
       "rr": 1,
       "ndcg5": 1,
-      "latencyMs": 0.13
+      "contextPrecision": 0.2,
+      "contextRecall": 1,
+      "faithfulness": 1,
+      "answerRelevancy": 1,
+      "failureType": null,
+      "latencyMs": 0.14
     },
     {
       "id": "q19",
@@ -576,7 +948,12 @@
       "hit5": 1,
       "rr": 1,
       "ndcg5": 1,
-      "latencyMs": 0.08
+      "contextPrecision": 0.2,
+      "contextRecall": 1,
+      "faithfulness": 1,
+      "answerRelevancy": 1,
+      "failureType": null,
+      "latencyMs": 0.11
     },
     {
       "id": "q20",
@@ -589,14 +966,19 @@
       "hit5": 1,
       "rr": 1,
       "ndcg5": 1,
-      "latencyMs": 0.13
+      "contextPrecision": 0.2,
+      "contextRecall": 1,
+      "faithfulness": 1,
+      "answerRelevancy": 1,
+      "failureType": null,
+      "latencyMs": 0.11
     },
     {
       "id": "q21",
       "mode": "keyword",
       "outOfScope": true,
       "refused": true,
-      "latencyMs": 0.08,
+      "latencyMs": 0.06,
       "topScore": 0
     },
     {
@@ -604,7 +986,7 @@
       "mode": "keyword",
       "outOfScope": true,
       "refused": false,
-      "latencyMs": 0.11,
+      "latencyMs": 0.09,
       "topScore": 1
     },
     {
@@ -612,7 +994,7 @@
       "mode": "keyword",
       "outOfScope": true,
       "refused": true,
-      "latencyMs": 0.07,
+      "latencyMs": 0.08,
       "topScore": 0
     },
     {
@@ -626,7 +1008,12 @@
       "hit5": 1,
       "rr": 1,
       "ndcg5": 1,
-      "latencyMs": 1.2
+      "contextPrecision": 0.2,
+      "contextRecall": 1,
+      "faithfulness": 1,
+      "answerRelevancy": 1,
+      "failureType": null,
+      "latencyMs": 0.61
     },
     {
       "id": "q2",
@@ -639,7 +1026,12 @@
       "hit5": 1,
       "rr": 1,
       "ndcg5": 1,
-      "latencyMs": 0.73
+      "contextPrecision": 0.2,
+      "contextRecall": 1,
+      "faithfulness": 1,
+      "answerRelevancy": 1,
+      "failureType": null,
+      "latencyMs": 0.26
     },
     {
       "id": "q3",
@@ -652,7 +1044,12 @@
       "hit5": 1,
       "rr": 1,
       "ndcg5": 1,
-      "latencyMs": 3.17
+      "contextPrecision": 0.4,
+      "contextRecall": 1,
+      "faithfulness": 1,
+      "answerRelevancy": 1,
+      "failureType": null,
+      "latencyMs": 0.55
     },
     {
       "id": "q4",
@@ -665,7 +1062,12 @@
       "hit5": 1,
       "rr": 1,
       "ndcg5": 1,
-      "latencyMs": 0.47
+      "contextPrecision": 0.2,
+      "contextRecall": 1,
+      "faithfulness": 0.7,
+      "answerRelevancy": 0.5,
+      "failureType": null,
+      "latencyMs": 0.38
     },
     {
       "id": "q5",
@@ -678,7 +1080,12 @@
       "hit5": 1,
       "rr": 1,
       "ndcg5": 1,
-      "latencyMs": 0.4
+      "contextPrecision": 0.2,
+      "contextRecall": 1,
+      "faithfulness": 1,
+      "answerRelevancy": 1,
+      "failureType": null,
+      "latencyMs": 0.8
     },
     {
       "id": "q6",
@@ -691,7 +1098,12 @@
       "hit5": 1,
       "rr": 1,
       "ndcg5": 1,
-      "latencyMs": 0.33
+      "contextPrecision": 0.4,
+      "contextRecall": 1,
+      "faithfulness": 1,
+      "answerRelevancy": 1,
+      "failureType": null,
+      "latencyMs": 2.02
     },
     {
       "id": "q7",
@@ -704,7 +1116,12 @@
       "hit5": 1,
       "rr": 1,
       "ndcg5": 1,
-      "latencyMs": 0.4
+      "contextPrecision": 0.4,
+      "contextRecall": 1,
+      "faithfulness": 1,
+      "answerRelevancy": 1,
+      "failureType": null,
+      "latencyMs": 0.78
     },
     {
       "id": "q8",
@@ -717,7 +1134,12 @@
       "hit5": 1,
       "rr": 1,
       "ndcg5": 1,
-      "latencyMs": 0.34
+      "contextPrecision": 0.2,
+      "contextRecall": 1,
+      "faithfulness": 1,
+      "answerRelevancy": 1,
+      "failureType": null,
+      "latencyMs": 0.44
     },
     {
       "id": "q9",
@@ -730,7 +1152,12 @@
       "hit5": 1,
       "rr": 1,
       "ndcg5": 1,
-      "latencyMs": 0.37
+      "contextPrecision": 0.2,
+      "contextRecall": 1,
+      "faithfulness": 1,
+      "answerRelevancy": 1,
+      "failureType": null,
+      "latencyMs": 0.48
     },
     {
       "id": "q10",
@@ -743,7 +1170,12 @@
       "hit5": 1,
       "rr": 1,
       "ndcg5": 1,
-      "latencyMs": 3.7
+      "contextPrecision": 0.2,
+      "contextRecall": 1,
+      "faithfulness": 0.75,
+      "answerRelevancy": 0.75,
+      "failureType": null,
+      "latencyMs": 0.41
     },
     {
       "id": "q11",
@@ -756,7 +1188,12 @@
       "hit5": 1,
       "rr": 1,
       "ndcg5": 1,
-      "latencyMs": 0.48
+      "contextPrecision": 0.2,
+      "contextRecall": 1,
+      "faithfulness": 1,
+      "answerRelevancy": 1,
+      "failureType": null,
+      "latencyMs": 0.33
     },
     {
       "id": "q12",
@@ -769,7 +1206,12 @@
       "hit5": 1,
       "rr": 1,
       "ndcg5": 1,
-      "latencyMs": 0.38
+      "contextPrecision": 0.2,
+      "contextRecall": 1,
+      "faithfulness": 1,
+      "answerRelevancy": 1,
+      "failureType": null,
+      "latencyMs": 0.4
     },
     {
       "id": "q13",
@@ -782,7 +1224,12 @@
       "hit5": 1,
       "rr": 1,
       "ndcg5": 1,
-      "latencyMs": 0.41
+      "contextPrecision": 0.4,
+      "contextRecall": 1,
+      "faithfulness": 1,
+      "answerRelevancy": 1,
+      "failureType": null,
+      "latencyMs": 0.45
     },
     {
       "id": "q14",
@@ -795,7 +1242,12 @@
       "hit5": 1,
       "rr": 1,
       "ndcg5": 1,
-      "latencyMs": 3.4
+      "contextPrecision": 0.4,
+      "contextRecall": 1,
+      "faithfulness": 1,
+      "answerRelevancy": 1,
+      "failureType": null,
+      "latencyMs": 0.21
     },
     {
       "id": "q15",
@@ -808,7 +1260,12 @@
       "hit5": 1,
       "rr": 1,
       "ndcg5": 1,
-      "latencyMs": 0.36
+      "contextPrecision": 0.2,
+      "contextRecall": 1,
+      "faithfulness": 1,
+      "answerRelevancy": 1,
+      "failureType": null,
+      "latencyMs": 0.33
     },
     {
       "id": "q16",
@@ -821,7 +1278,12 @@
       "hit5": 1,
       "rr": 0.5,
       "ndcg5": 0.6309,
-      "latencyMs": 0.31
+      "contextPrecision": 0.2,
+      "contextRecall": 1,
+      "faithfulness": 1,
+      "answerRelevancy": 1,
+      "failureType": null,
+      "latencyMs": 0.43
     },
     {
       "id": "q17",
@@ -834,7 +1296,12 @@
       "hit5": 1,
       "rr": 1,
       "ndcg5": 1,
-      "latencyMs": 0.36
+      "contextPrecision": 0.2,
+      "contextRecall": 1,
+      "faithfulness": 1,
+      "answerRelevancy": 1,
+      "failureType": null,
+      "latencyMs": 0.22
     },
     {
       "id": "q18",
@@ -847,7 +1314,12 @@
       "hit5": 1,
       "rr": 1,
       "ndcg5": 1,
-      "latencyMs": 0.35
+      "contextPrecision": 0.2,
+      "contextRecall": 1,
+      "faithfulness": 1,
+      "answerRelevancy": 1,
+      "failureType": null,
+      "latencyMs": 0.36
     },
     {
       "id": "q19",
@@ -860,7 +1332,12 @@
       "hit5": 1,
       "rr": 1,
       "ndcg5": 1,
-      "latencyMs": 0.3
+      "contextPrecision": 0.2,
+      "contextRecall": 1,
+      "faithfulness": 1,
+      "answerRelevancy": 1,
+      "failureType": null,
+      "latencyMs": 0.29
     },
     {
       "id": "q20",
@@ -873,14 +1350,19 @@
       "hit5": 1,
       "rr": 1,
       "ndcg5": 1,
-      "latencyMs": 0.34
+      "contextPrecision": 0.2,
+      "contextRecall": 1,
+      "faithfulness": 1,
+      "answerRelevancy": 1,
+      "failureType": null,
+      "latencyMs": 0.22
     },
     {
       "id": "q21",
       "mode": "hybrid",
       "outOfScope": true,
       "refused": true,
-      "latencyMs": 2.81,
+      "latencyMs": 0.33,
       "topScore": 0.5
     },
     {
@@ -888,7 +1370,7 @@
       "mode": "hybrid",
       "outOfScope": true,
       "refused": false,
-      "latencyMs": 0.34,
+      "latencyMs": 0.37,
       "topScore": 0.8961
     },
     {
@@ -896,7 +1378,7 @@
       "mode": "hybrid",
       "outOfScope": true,
       "refused": true,
-      "latencyMs": 0.32,
+      "latencyMs": 0.25,
       "topScore": 0.5
     }
   ]

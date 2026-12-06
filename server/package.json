@@ -8,6 +8,8 @@
     "start": "node src/index.js",
     "dev": "node --watch src/index.js",
     "eval": "node eval/runEval.js",
+    "experiments": "node experiments/runExperiments.js",
+    "benchmarks": "node experiments/runBenchmarks.js",
     "test": "vitest run"
   },
   "dependencies": {

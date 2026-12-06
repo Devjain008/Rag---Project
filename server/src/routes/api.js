@@ -17,9 +17,13 @@ import { FeedbackModel } from '../models/Feedback.js';
 import { AppError, asyncHandler } from '../middleware/errorHandler.js';
 import { env } from '../config/env.js';
 import { dbState } from '../db/connection.js';
+import { getRuntimeSettings, updateRuntimeSettings } from '../config/runtimeConfig.js';
+import { getTraceById, listTraces } from '../observability/traceStore.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const EVAL_RESULTS_PATH = path.resolve(__dirname, '../../eval/results.json');
+const EXP_RESULTS_PATH = path.resolve(__dirname, '../../experiments/results.json');
+const BENCH_RESULTS_PATH = path.resolve(__dirname, '../../experiments/benchmarks.json');
 
 const router = express.Router();
 
@@ -67,17 +71,25 @@ const ingestUrlSchema = z.object({
 
 const querySchema = z.object({
   question: z.string().trim().min(1, 'Question is required').max(2000),
-  mode: z.enum(['semantic', 'keyword', 'hybrid']).default('hybrid'),
-  fusionMethod: z.enum(['rrf', 'weighted']).default('rrf'),
-  alpha: z.coerce.number().min(0).max(1).default(0.5),
+  mode: z.enum(['semantic', 'keyword', 'hybrid']).optional(),
+  fusionMethod: z.enum(['rrf', 'weighted']).optional(),
+  alpha: z.coerce.number().min(0).max(1).optional(),
   topK: z.coerce.number().int().min(1).max(20).optional(),
   top_k: z.coerce.number().int().min(1).max(20).optional(),
-  rerank: z.boolean().default(false),
+  rerank: z.boolean().optional(),
+  multiQuery: z.boolean().optional(),
+  style: z.enum(['simple', 'detailed', 'step-by-step', 'exam']).default('simple'),
+  marks: z.coerce.number().int().min(2).max(10).default(5),
+  language: z.enum(['english', 'hindi', 'hinglish']).default('english'),
   documentIds: z.array(z.string()).optional(),
   document_id: z.string().nullable().optional(),
+  pageMin: z.coerce.number().int().min(1).nullable().optional(),
+  pageMax: z.coerce.number().int().min(1).nullable().optional(),
+  fileTypes: z.array(z.string()).optional(),
   session_id: z.string().default('default'),
   stream: z.boolean().default(false),
-  runJudge: z.boolean().default(true)
+  runJudge: z.boolean().default(true),
+  useCache: z.boolean().default(true)
 });
 
 const compareSchema = z.object({
@@ -452,13 +464,42 @@ router.post('/upload/text', handleUrlOrTextIngest);
 router.post('/query', asyncHandler(async (req, res) => {
   requireGeminiKey();
   const params = querySchema.parse(req.body);
-  const topK = params.topK ?? params.top_k ?? 4;
+  const defaults = getRuntimeSettings();
+  const topK = params.topK ?? params.top_k ?? defaults.topK;
+  const mode = params.mode ?? defaults.mode;
+  const fusionMethod = params.fusionMethod ?? defaults.fusionMethod;
+  const alpha = params.alpha ?? defaults.alpha;
+  const rerank = params.rerank ?? defaults.rerank;
+  const multiQuery = params.multiQuery ?? defaults.multiQuery;
   const documentIds =
     params.documentIds && params.documentIds.length > 0
       ? params.documentIds
       : params.document_id
         ? [params.document_id]
         : null;
+
+  const existingHistory = await ChatHistoryModel.findOne({ sessionId: params.session_id });
+  const history = (existingHistory?.messages || []).slice(-6);
+
+  const execInput = {
+    question: params.question,
+    history,
+    mode,
+    fusionMethod,
+    alpha,
+    topK,
+    rerank,
+    multiQuery,
+    style: params.style,
+    marks: params.marks,
+    language: params.language,
+    documentIds,
+    pageMin: params.pageMin ?? null,
+    pageMax: params.pageMax ?? null,
+    fileTypes: params.fileTypes || null,
+    runJudge: params.runJudge,
+    useCache: params.useCache
+  };
 
   if (params.stream) {
     res.setHeader('Content-Type', 'text/event-stream');
@@ -472,14 +513,7 @@ router.post('/query', asyncHandler(async (req, res) => {
 
     try {
       const result = await ragGraph.execute({
-        question: params.question,
-        mode: params.mode,
-        fusionMethod: params.fusionMethod,
-        alpha: params.alpha,
-        topK,
-        rerank: params.rerank,
-        documentIds,
-        runJudge: params.runJudge,
+        ...execInput,
         onToken: token => sendEvent('token', { token })
       });
 
@@ -505,8 +539,14 @@ router.post('/query', asyncHandler(async (req, res) => {
 
       sendEvent('done', {
         messageId,
+        traceId: result.traceId,
+        cached: result.cached,
+        latencySavedMs: result.latencySavedMs,
         question: result.question,
+        rewrittenQuery: result.rewrittenQuery,
+        wasRewritten: result.wasRewritten,
         answer: result.answer,
+        followUps: result.followUps,
         is_found: result.isFound,
         refused: result.refused,
         retrieved_chunks: result.retrievedChunks,
@@ -521,16 +561,7 @@ router.post('/query', asyncHandler(async (req, res) => {
     return;
   }
 
-  const result = await ragGraph.execute({
-    question: params.question,
-    mode: params.mode,
-    fusionMethod: params.fusionMethod,
-    alpha: params.alpha,
-    topK,
-    rerank: params.rerank,
-    documentIds,
-    runJudge: params.runJudge
-  });
+  const result = await ragGraph.execute(execInput);
 
   const messageId = `msg_${crypto.randomUUID().slice(0, 10)}`;
   await ChatHistoryModel.findOneAndUpdate(
@@ -556,8 +587,14 @@ router.post('/query', asyncHandler(async (req, res) => {
     ok: true,
     data: {
       messageId,
+      traceId: result.traceId,
+      cached: result.cached,
+      latencySavedMs: result.latencySavedMs,
       question: result.question,
+      rewrittenQuery: result.rewrittenQuery,
+      wasRewritten: result.wasRewritten,
       answer: result.answer,
+      followUps: result.followUps,
       is_found: result.isFound,
       refused: result.refused,
       retrieved_chunks: result.retrievedChunks,
@@ -692,6 +729,49 @@ router.get('/eval/results', asyncHandler(async (_req, res) => {
   }
   const raw = fs.readFileSync(EVAL_RESULTS_PATH, 'utf-8');
   res.json({ ok: true, data: { available: true, results: JSON.parse(raw) } });
+}));
+
+// Experiments / Ablation results & apply default config
+router.get('/experiments/results', asyncHandler(async (_req, res) => {
+  if (!fs.existsSync(EXP_RESULTS_PATH)) {
+    return res.json({ ok: true, data: { available: false, results: null } });
+  }
+  const raw = fs.readFileSync(EXP_RESULTS_PATH, 'utf-8');
+  res.json({ ok: true, data: { available: true, results: JSON.parse(raw) } });
+}));
+
+router.post('/experiments/apply-config', asyncHandler(async (req, res) => {
+  const { config } = req.body || {};
+  if (!config || typeof config !== 'object') {
+    throw new AppError('Config object is required', 400, 'INVALID_CONFIG');
+  }
+  const updated = updateRuntimeSettings(config);
+  res.json({ ok: true, data: { settings: updated } });
+}));
+
+router.get('/benchmarks/results', asyncHandler(async (_req, res) => {
+  if (!fs.existsSync(BENCH_RESULTS_PATH)) {
+    return res.json({ ok: true, data: { available: false, results: null } });
+  }
+  const raw = fs.readFileSync(BENCH_RESULTS_PATH, 'utf-8');
+  res.json({ ok: true, data: { available: true, results: JSON.parse(raw) } });
+}));
+
+router.get('/config/settings', (_req, res) => {
+  res.json({ ok: true, data: { settings: getRuntimeSettings() } });
+});
+
+// Observability: Request Traces (last 200)
+router.get('/traces', (_req, res) => {
+  res.json({ ok: true, data: { traces: listTraces(50) } });
+});
+
+router.get('/traces/:id', asyncHandler(async (req, res) => {
+  const trace = getTraceById(req.params.id);
+  if (!trace) {
+    throw new AppError(`Trace ${req.params.id} not found`, 404, 'TRACE_NOT_FOUND');
+  }
+  res.json({ ok: true, data: { trace } });
 }));
 
 // API key config & live test

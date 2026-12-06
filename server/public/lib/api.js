@@ -119,5 +119,22 @@ export const api = {
     }),
   getHealth: () => apiRequest('/api/health'),
   getEvalResults: () => apiRequest('/api/eval/results'),
+  getExperimentsResults: () => apiRequest('/api/experiments/results'),
+  applyExperimentConfig: config =>
+    apiRequest('/api/experiments/apply-config', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ config })
+    }),
+  getBenchmarksResults: () => apiRequest('/api/benchmarks/results'),
+  getSettings: () => apiRequest('/api/config/settings'),
+  getTraces: () => apiRequest('/api/traces'),
+  getTraceById: id => apiRequest(`/api/traces/${id}`),
+  compareModes: body =>
+    apiRequest('/api/compare', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body)
+    }),
   streamQuery: apiStreamQuery
 };
